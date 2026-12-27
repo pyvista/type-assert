@@ -28,6 +28,9 @@ def project(pytester, monkeypatch):
     pytester.path.joinpath('pyrightconfig.json').write_text(
         json.dumps({'extraPaths': [str(REPO_ROOT)]}), encoding='utf-8'
     )
+    pytester.path.joinpath('ty.toml').write_text(
+        f'[environment]\nextra-paths = [{str(REPO_ROOT)!r}]\n', encoding='utf-8'
+    )
 
     def _project(source, *, checkers='mypy', cases='cases', name='sample.py'):
         settings = f'type_assert_cases = {cases}\n' if cases is not None else ''
@@ -135,7 +138,7 @@ def test_cases_are_independent_of_each_other(project):
     result.assert_outcomes(passed=5)
 
 
-@pytest.mark.parametrize('checker', ['mypy', 'pyright'])
+@pytest.mark.parametrize('checker', ['mypy', 'pyright', 'ty'])
 def test_a_skip_block_skips_only_its_runtime_half(project, checker):
     source = (
         'from typing import Never\n\n'
@@ -163,7 +166,7 @@ QUOTED_NEVER = (
 )
 
 
-@pytest.mark.parametrize('checker', ['mypy', 'pyright'])
+@pytest.mark.parametrize('checker', ['mypy', 'pyright', 'ty'])
 def test_a_quoted_type_only_a_checker_can_build_is_checked_statically(project, checker):
     result = project(QUOTED_NEVER, checkers=checker).runpytest('-rs')
     result.assert_outcomes(passed=2, skipped=1)
@@ -178,7 +181,7 @@ def test_a_case_file_named_on_the_command_line_is_collected_once_as_cases(projec
     result.stdout.fnmatch_lines(['*cannot be built at runtime*'])
 
 
-@pytest.mark.parametrize('checker', ['mypy', 'pyright'])
+@pytest.mark.parametrize('checker', ['mypy', 'pyright', 'ty'])
 def test_a_case_file_in_a_subdirectory_is_collected_and_checked(project, checker):
     # The wrong type is what proves the checker was pointed at the subdirectory too.
     source = CLEAN.replace('assert_types(len([1]), int)', 'assert_types(len([1]), str)')
@@ -223,13 +226,13 @@ def test_an_unknown_checker_is_reported(project):
     result.stdout.fnmatch_lines(['*Unknown type checker*'])
 
 
-@pytest.mark.parametrize('checker', ['mypy', 'pyright'])
+@pytest.mark.parametrize('checker', ['mypy', 'pyright', 'ty'])
 def test_either_checker_drives_the_static_half(project, checker):
     result = project(CLEAN, checkers=checker).runpytest()
     result.assert_outcomes(passed=5)
 
 
-@pytest.mark.parametrize('checker', ['mypy', 'pyright'])
+@pytest.mark.parametrize('checker', ['mypy', 'pyright', 'ty'])
 def test_either_checker_catches_a_wrong_type(project, checker):
     source = 'from type_assert import assert_types\n\nassert_types(len([1]), str)\n'
     result = project(source, checkers=checker).runpytest()
@@ -448,7 +451,7 @@ assert_types(boom(), Never)
 """
 
 
-@pytest.mark.parametrize('checker', ['mypy', 'pyright'])
+@pytest.mark.parametrize('checker', ['mypy', 'pyright', 'ty'])
 def test_a_case_after_one_that_never_returns_is_still_checked(project, checker):
     # The checker would otherwise treat everything after the first `Never` as
     # unreachable and check none of it, passing the wrong case in the middle.

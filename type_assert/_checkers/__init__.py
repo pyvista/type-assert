@@ -8,6 +8,7 @@ from ._base import Diagnostic
 from ._mypy import MypyChecker
 from ._pyrefly import PyreflyChecker
 from ._pyright import PyrightChecker
+from ._ty import TyChecker
 
 __all__ = [
     'CHECKERS',
@@ -17,18 +18,18 @@ __all__ = [
     'MypyChecker',
     'PyreflyChecker',
     'PyrightChecker',
+    'TyChecker',
     'get_checker',
 ]
 
 #: Every checker that can be selected, by name.
 #:
-#: `ty` is deliberately absent: it is pre-1.0 and its output format is still moving,
-#: so supporting it would mean tracking those changes. Adding a backend is one module
-#: implementing `Checker` plus an entry here.
+#: Adding a backend is one module implementing `Checker` plus an entry here.
 CHECKERS: dict[str, type[Checker]] = {
     MypyChecker.name: MypyChecker,
     PyreflyChecker.name: PyreflyChecker,
     PyrightChecker.name: PyrightChecker,
+    TyChecker.name: TyChecker,
 }
 
 

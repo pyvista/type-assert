@@ -13,6 +13,7 @@ from type_assert import get_checker
 from type_assert._checkers import MypyChecker
 from type_assert._checkers import PyreflyChecker
 from type_assert._checkers import PyrightChecker
+from type_assert._checkers import TyChecker
 from type_assert._checkers._pyright import _extract_report
 
 CLEAN = """\
@@ -70,11 +71,11 @@ def package(checker_root):
     return _package
 
 
-def test_registry_lists_both_checkers():
-    assert sorted(CHECKERS) == ['mypy', 'pyrefly', 'pyright']
+def test_registry_lists_every_checker():
+    assert sorted(CHECKERS) == ['mypy', 'pyrefly', 'pyright', 'ty']
 
 
-@pytest.mark.parametrize('name', ['mypy', 'pyrefly', 'pyright'])
+@pytest.mark.parametrize('name', ['mypy', 'pyrefly', 'pyright', 'ty'])
 def test_get_checker_returns_the_named_checker(name):
     assert get_checker(name).name == name
 
@@ -82,19 +83,14 @@ def test_get_checker_returns_the_named_checker(name):
 def test_an_unknown_checker_names_the_ones_that_exist():
     with pytest.raises(CheckerError, match='Unknown type checker'):
         get_checker('nope')
-    with pytest.raises(CheckerError, match='mypy, pyrefly, pyright'):
+    with pytest.raises(CheckerError, match='mypy, pyrefly, pyright, ty'):
         get_checker('nope')
-
-
-def test_ty_is_not_supported_yet():
-    # Deliberate: it is pre-1.0 and its output format is still moving.
-    assert 'ty' not in CHECKERS
 
 
 @pytest.mark.parametrize(
     'checker',
-    [MypyChecker(), PyreflyChecker(), PyrightChecker()],
-    ids=['mypy', 'pyrefly', 'pyright'],
+    [MypyChecker(), PyreflyChecker(), PyrightChecker(), TyChecker()],
+    ids=['mypy', 'pyrefly', 'pyright', 'ty'],
 )
 class TestBackend:
     """Every backend behaves the same way from the outside."""
@@ -280,6 +276,55 @@ class TestOutputHandling:
         assert PyrightChecker().run('cases', root=tmp_path, cache_dir=None) == {}
 
 
+class TestTyOutputHandling:
+    """Parsing decisions for ty, driven by crafted output."""
+
+    def test_warnings_are_ignored_and_errors_kept(self, monkeypatch, tmp_path):
+        stdout = (
+            'cases/s.py:1:1: error[invalid-assignment] real problem\n'
+            'cases/s.py:2:1: warning[deprecated] not an error\n'
+            'Found 2 diagnostics\n'
+        )
+        fake = TestOutputHandling._fake_run(stdout, returncode=1)
+        monkeypatch.setattr(subprocess, 'run', fake)
+        (errors,) = TyChecker().run('cases', root=tmp_path, cache_dir=None).values()
+        assert [(error.line, error.message) for error in errors] == [
+            (1, 'real problem  [invalid-assignment]')
+        ]
+
+    def test_exit_code_two_is_a_failure(self, monkeypatch, tmp_path):
+        fake = TestOutputHandling._fake_run(stderr='boom\n', returncode=2)
+        monkeypatch.setattr(subprocess, 'run', fake)
+        with pytest.raises(CheckerError, match='ty failed to run'):
+            TyChecker().run('cases', root=tmp_path, cache_dir=None)
+
+    @pytest.mark.parametrize('copied', [False, True])
+    def test_cases_outside_the_projects_include_are_still_checked(self, checker_root, copied):
+        directory = checker_root / 'cases'
+        directory.mkdir()
+        path = directory / 'sample.py'
+        path.write_text(WRONG, encoding='utf-8')
+        with (checker_root / 'ty.toml').open('a', encoding='utf-8') as config:
+            config.write("\n[src]\ninclude = ['other']\n")
+        sources = {path: WRONG} if copied else None
+        found = TyChecker().run('cases', root=checker_root, cache_dir=None, sources=sources)
+        assert [error.line for error in found[path.resolve()]] == [3]
+
+    def test_a_run_that_checked_no_files_is_refused(self, monkeypatch, tmp_path):
+        # ty reports success when `src.exclude` matches every file it was given.
+        stderr = 'WARN No python files found under the given path(s)\n'
+        fake = TestOutputHandling._fake_run('All checks passed!\n', stderr)
+        monkeypatch.setattr(subprocess, 'run', fake)
+        with pytest.raises(CheckerError, match='checked nothing'):
+            TyChecker().run('cases', root=tmp_path, cache_dir=None)
+
+    def test_ty_says_how_to_install_itself_when_missing(self, monkeypatch, tmp_path):
+        fake = TestOutputHandling._fake_run(stderr='No module named ty\n', returncode=1)
+        monkeypatch.setattr(subprocess, 'run', fake)
+        with pytest.raises(CheckerError, match=r'pip install type-assert\[ty\]'):
+            TyChecker().run('cases', root=tmp_path, cache_dir=None)
+
+
 def test_the_base_checker_leaves_running_to_its_subclasses(tmp_path):
     from type_assert import Checker
 
@@ -316,7 +361,7 @@ class TestPyreflyGuards:
 class TestSources:
     """A checker reads the text it is given in place of the file, and reports on the file."""
 
-    @pytest.mark.parametrize('checker', [MypyChecker(), PyrightChecker()])
+    @pytest.mark.parametrize('checker', [MypyChecker(), PyrightChecker(), TyChecker()])
     def test_the_given_text_is_checked_not_the_file(self, checker_root, checker):
         directory = checker_root / 'cases'
         directory.mkdir()
@@ -327,7 +372,7 @@ class TestSources:
         )
         assert found == {}
 
-    @pytest.mark.parametrize('checker', [MypyChecker(), PyrightChecker()])
+    @pytest.mark.parametrize('checker', [MypyChecker(), PyrightChecker(), TyChecker()])
     def test_an_error_is_reported_on_the_file_not_the_copy(self, checker_root, checker):
         directory = checker_root / 'cases'
         directory.mkdir()
@@ -339,7 +384,7 @@ class TestSources:
         assert list(found) == [path.resolve()]
         assert [error.line for error in found[path.resolve()]] == [3]
 
-    @pytest.mark.parametrize('checker', [MypyChecker(), PyrightChecker()])
+    @pytest.mark.parametrize('checker', [MypyChecker(), PyrightChecker(), TyChecker()])
     def test_a_case_after_a_never_is_not_checked_from_the_file_alone(self, package, checker):
         # What the guard exists for: without it, the checker reads no further.
         assert package(AFTER_NEVER, checker) == {}
@@ -349,7 +394,8 @@ class TestSources:
         found = package(AFTER_NEVER, PyreflyChecker())
         assert [error.line for error in found['sample.py']] == [12]
 
-    def test_pyright_resolves_an_import_relative_to_the_package_in_the_copy(self, checker_root):
+    @pytest.mark.parametrize('checker', [PyrightChecker(), TyChecker()])
+    def test_an_import_relative_to_the_package_resolves_in_the_copy(self, checker_root, checker):
         directory = checker_root / 'cases'
         directory.mkdir()
         (directory / 'support.py').write_text(
@@ -362,7 +408,5 @@ class TestSources:
             'assert_types(one(), str)\n'
         )
         path.write_text(source, encoding='utf-8')
-        found = PyrightChecker().run(
-            'cases', root=checker_root, cache_dir=None, sources={path: source}
-        )
+        found = checker.run('cases', root=checker_root, cache_dir=None, sources={path: source})
         assert [error.line for error in found[path.resolve()]] == [5]

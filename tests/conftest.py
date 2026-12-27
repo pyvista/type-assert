@@ -17,7 +17,7 @@ def checker_root(tmp_path, monkeypatch):
     """Return a project root the checkers can resolve `type_assert` from.
 
     The project installs itself editable through an import finder, which neither
-    mypy nor pyright can follow, so point both at the source tree instead. This is
+    mypy nor pyright can follow, so point each checker at the source tree instead. This is
     a fact about developing this package: an ordinary installation puts `type_assert`
     in site-packages, where both find it with no help.
     """
@@ -26,6 +26,9 @@ def checker_root(tmp_path, monkeypatch):
         json.dumps({'extraPaths': [str(REPO_ROOT)]}), encoding='utf-8'
     )
     write_pyrefly_config(tmp_path)
+    (tmp_path / 'ty.toml').write_text(
+        f'[environment]\nextra-paths = [{str(REPO_ROOT)!r}]\n', encoding='utf-8'
+    )
     return tmp_path
 
 

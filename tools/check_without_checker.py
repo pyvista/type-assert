@@ -16,7 +16,7 @@ from type_assert import CheckerError
 from type_assert import assert_types
 from type_assert._checkers import get_checker
 
-for name in ('mypy', 'pyright'):
+for name in ('mypy', 'pyright', 'ty'):
     if importlib.util.find_spec(name) is not None:
         sys.exit(f'{name} is installed; this check is meaningless')
 
