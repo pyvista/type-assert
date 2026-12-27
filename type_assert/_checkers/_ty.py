@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import re
@@ -25,16 +24,8 @@ _DIAGNOSTIC = re.compile(
     r'^(?P<path>.+?):(?P<line>\d+):\d+: (?P<severity>\w+)\[(?P<rule>[\w-]+)\] (?P<msg>.*)$'
 )
 
-# Characters a `src.include` pattern reads as syntax, the drive colon of a Windows path included.
-_GLOB_SYNTAX = re.compile(r'([:*?\[\]{}!\\])')
-
 # ty says this, then reports success, when its configuration leaves out every file it was given.
 _NO_FILES = 'No python files found'
-
-
-def _include_pattern(path: Path) -> str:
-    """Return a `src.include` pattern matching `path` alone."""
-    return _GLOB_SYNTAX.sub(r'\\\1', path.as_posix())
 
 
 class TyChecker(Checker):
@@ -85,11 +76,8 @@ class TyChecker(Checker):
             'check',
             '--python',
             sys.executable,
-            # The project's own `src.include` need not cover the cases or their copy.
-            '--config',
-            f'src.include=[{json.dumps(_include_pattern(checked))}]',
             *extra_args,
-            # Last, because the output is parsed and has to stay parsable.
+            # The output is parsed, so its shape is fixed here; ty refuses a repeated flag.
             '--output-format',
             'concise',
             '--color',
@@ -122,15 +110,24 @@ class TyChecker(Checker):
         if _NO_FILES in process.stderr + process.stdout:
             msg = (
                 f'ty found no files to check in {checked} and so checked nothing, which '
-                'would pass every case without looking at it. Make sure `src.exclude` in '
-                'the ty configuration does not match the cases.\n\n'
+                'would pass every case without looking at it. A `src.include` setting in '
+                'the ty configuration leaves out every file it does not name, the cases '
+                'included: name the files to check on the ty command line instead.\n\n'
                 f'{process.stderr}{process.stdout}'
             )
             raise CheckerError(msg)
 
+        matches = [_DIAGNOSTIC.match(line) for line in process.stdout.splitlines()]
+        # Exit code 1 means diagnostics; none to read means the output was not understood.
+        if process.returncode == 1 and not any(matches):
+            msg = (
+                'ty reported diagnostics but none could be read from its output:\n'
+                f'{" ".join(args)}\n\n{process.stderr}{process.stdout}'
+            )
+            raise CheckerError(msg)
+
         diagnostics: dict[Path, list[Diagnostic]] = {}
-        for line in process.stdout.splitlines():
-            match = _DIAGNOSTIC.match(line)
+        for match in matches:
             if match is None or match['severity'] != 'error':
                 continue
             reported = (Path(root) / match['path']).resolve()

@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 ASSERTION = 'assert_types'
 SKIP_BLOCK = 'skip_runtime'
 #: Prefixed to each case when a checker reads the file. See `_guarded`.
-GUARD = 'if id(0): '
+GUARD = "if __name__ == '': "
 
 
 class CaseError(Exception):

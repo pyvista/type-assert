@@ -361,6 +361,25 @@ class TestCheckerConfiguration:
         result = pytester.runpytest()
         result.assert_outcomes(passed=5)
 
+    def test_extra_ty_arguments_are_passed_through(self, pytester):
+        pytester.path.joinpath('ty.toml').write_text(
+            f'[environment]\nextra-paths = [{str(REPO_ROOT)!r}]\n', encoding='utf-8'
+        )
+        pytester.makefile(
+            '.ini',
+            pytest=(
+                '[pytest]\ntype_assert_cases = cases\n'
+                'type_assert_checkers = ty\n'
+                'type_assert_ty_args = --ignore type-assertion-failure\n'
+            ),
+        )
+        directory = pytester.path / 'cases'
+        directory.mkdir()
+        wrong = 'from type_assert import assert_types\n\nassert_types(len([1]), object)\n'
+        directory.joinpath('sample.py').write_text(wrong, encoding='utf-8')
+        result = pytester.runpytest()
+        result.assert_outcomes(passed=3)
+
     def test_a_bad_argument_is_reported_rather_than_swallowed(self, pytester, monkeypatch):
         monkeypatch.setenv('MYPYPATH', str(REPO_ROOT))
         pytester.makefile(
@@ -449,6 +468,18 @@ assert_types(boom(), Never)
 assert_types(len([1]), str)
 assert_types(boom(), Never)
 """
+
+
+@pytest.mark.parametrize('checker', ['mypy', 'pyright', 'ty'])
+def test_a_case_file_may_rebind_builtin_names(project, checker):
+    # The guard a checker reads in front of each case relies on no builtin.
+    source = (
+        'from type_assert import assert_types\n\n'
+        "id = bool = 'rebound'\n"
+        'assert_types(len([1]), int)\n'
+    )
+    result = project(source, checkers=checker).runpytest()
+    result.assert_outcomes(passed=3)
 
 
 @pytest.mark.parametrize('checker', ['mypy', 'pyright', 'ty'])

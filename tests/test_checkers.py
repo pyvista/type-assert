@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import PureWindowsPath
 import subprocess
 
 import pytest
@@ -16,7 +15,6 @@ from type_assert._checkers import PyreflyChecker
 from type_assert._checkers import PyrightChecker
 from type_assert._checkers import TyChecker
 from type_assert._checkers._pyright import _extract_report
-from type_assert._checkers._ty import _include_pattern
 
 CLEAN = """\
 from type_assert import assert_types
@@ -301,7 +299,8 @@ class TestTyOutputHandling:
             TyChecker().run('cases', root=tmp_path, cache_dir=None)
 
     @pytest.mark.parametrize('copied', [False, True])
-    def test_cases_outside_the_projects_include_are_still_checked(self, checker_root, copied):
+    def test_an_include_that_leaves_the_cases_out_is_refused(self, checker_root, copied):
+        # ty reports success for files the project's `src.include` does not name.
         directory = checker_root / 'cases'
         directory.mkdir()
         path = directory / 'sample.py'
@@ -309,15 +308,11 @@ class TestTyOutputHandling:
         with (checker_root / 'ty.toml').open('a', encoding='utf-8') as config:
             config.write("\n[src]\ninclude = ['other']\n")
         sources = {path: WRONG} if copied else None
-        found = TyChecker().run('cases', root=checker_root, cache_dir=None, sources=sources)
-        assert [error.line for error in found[path.resolve()]] == [3]
+        with pytest.raises(CheckerError, match=r'src\.include'):
+            TyChecker().run('cases', root=checker_root, cache_dir=None, sources=sources)
 
-    def test_a_windows_path_is_a_valid_include_pattern(self):
-        path = PureWindowsPath(r'C:\Users\me\cases')
-        assert _include_pattern(path) == r'C\:/Users/me/cases'
-
-    def test_a_path_with_pattern_syntax_in_it_is_still_checked(self, checker_root):
-        root = checker_root / 'a[b]{c}'
+    def test_a_path_with_spaces_and_brackets_in_it_is_checked(self, checker_root):
+        root = checker_root / 'a [b]{c}~(d)'
         directory = root / 'cases'
         directory.mkdir(parents=True)
         (directory / 'sample.py').write_text(WRONG, encoding='utf-8')
@@ -326,11 +321,17 @@ class TestTyOutputHandling:
         assert [error.line for error in errors] == [3]
 
     def test_a_run_that_checked_no_files_is_refused(self, monkeypatch, tmp_path):
-        # ty reports success when `src.exclude` matches every file it was given.
         stderr = 'WARN No python files found under the given path(s)\n'
         fake = TestOutputHandling._fake_run('All checks passed!\n', stderr)
         monkeypatch.setattr(subprocess, 'run', fake)
         with pytest.raises(CheckerError, match='checked nothing'):
+            TyChecker().run('cases', root=tmp_path, cache_dir=None)
+
+    def test_diagnostics_that_cannot_be_read_are_a_failure(self, monkeypatch, tmp_path):
+        # As with `-q` among the extra arguments, which hides every diagnostic line.
+        fake = TestOutputHandling._fake_run('', returncode=1)
+        monkeypatch.setattr(subprocess, 'run', fake)
+        with pytest.raises(CheckerError, match='none could be read'):
             TyChecker().run('cases', root=tmp_path, cache_dir=None)
 
     def test_ty_says_how_to_install_itself_when_missing(self, monkeypatch, tmp_path):
