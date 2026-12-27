@@ -22,7 +22,7 @@ if the two agree.
 ## Installation
 
 ```bash
-pip install type-assert[mypy]     # or [pyright], [pyrefly], or [all]
+pip install type-assert[mypy]     # or [pyright], [pyrefly], [ty], or [all]
 ```
 
 The checker itself is an extra, because it should be whichever one your project
@@ -161,7 +161,7 @@ The checker still sees the exact type; the value is checked against the stand-in
 [tool.type-assert]
 checkers = ['mypy'] # the default
 checkers = ['pyright']
-checkers = ['mypy', 'pyright', 'pyrefly'] # each with its own test
+checkers = ['mypy', 'pyright', 'pyrefly', 'ty'] # each with its own test
 ```
 
 Naming more than one gives every case a static test per checker, so a case has to hold
@@ -185,8 +185,7 @@ Each checker reads the project's own configuration. Arguments for the cases alon
 mypy-args = ['--warn-unused-ignores']
 ```
 
-`ty` is deliberately not supported yet: it is pre-1.0 and its output format is still
-moving. Adding a backend is a single module — see `type_assert/_checkers/`.
+Adding a backend is a single module — see `type_assert/_checkers/`.
 
 ## Skipping a case at runtime
 
@@ -226,7 +225,7 @@ assert_types(pointset().slice(), Never)
 ```
 
 To a checker that expression ends the module: everything after it is unreachable, and
-mypy and pyright check none of it, so a wrong case further down would pass. The plugin
+mypy, pyright and ty check none of it, so a wrong case further down would pass. The plugin
 therefore hands each checker the file with every case guarded, which keeps each one
 reachable without changing its scope or its line number, so `Never` cases can sit
 anywhere and in any number.
@@ -237,7 +236,7 @@ returns a value fails it, naming what came back. The assertion itself is not run
 because the call raises while its own arguments are being evaluated, before
 `assert_types` is entered. `NoReturn` is read the same way as `Never`, and a case
 in a `skip_runtime` block is still skipped. mypy reads the guarded text through `--shadow-file`. pyright
-has no equivalent, so it reads a copy of the cases directory made outside the project:
+and ty have no equivalent, so they read a copy of the cases directory made outside the project:
 imports relative to that directory resolve inside the copy, absolute ones resolve from
 the project as before, and settings scoped to the directory's path do not reach it.
 pyrefly checks unreachable code on its own and reads the files as they are.

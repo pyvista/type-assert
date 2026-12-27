@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 ASSERTION = 'assert_types'
 SKIP_BLOCK = 'skip_runtime'
 #: Prefixed to each case when a checker reads the file. See `_guarded`.
-GUARD = 'if bool(): '
+GUARD = "if __name__ == '': "
 
 
 class CaseError(Exception):
@@ -169,7 +169,7 @@ def _guarded(source: str, cases: Sequence[Case]) -> str:
     """Return `source` with every case guarded, so a checker reads each on its own.
 
     A case whose expression never returns, a call the checker types as `Never`,
-    ends the module's flow for the checker: mypy and pyright treat every statement
+    ends the module's flow for the checker: mypy, pyright and ty treat every statement
     after it as unreachable and check none of them, so a wrong case there would
     pass. A guard whose truth the checker cannot decide keeps each case reachable.
     It shares the module's scope and adds no line, so what the checker infers for

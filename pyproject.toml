@@ -4,7 +4,7 @@ requires = ['setuptools>=64', 'setuptools_scm>=8']
 
 [dependency-groups]
 dev = ['pre-commit', 'pytest-cov', { include-group = 'test' }]
-test = ['mypy', 'numpy', 'pyrefly', 'pyright', 'pytest', 'pytest-xdist']
+test = ['mypy', 'numpy', 'pyrefly', 'pyright', 'pytest', 'pytest-xdist', 'ty']
 
 [project]
 authors = [{ name = 'user27182' }]
@@ -28,7 +28,7 @@ classifiers = [
 dependencies = ['pycroscope>=0.5,<0.6', 'pytest>=7']
 description = 'pytest plugin that checks a value static type and its runtime type in one assertion'
 dynamic = ['version']
-keywords = ['annotations', 'mypy', 'pyright', 'pytest', 'typing']
+keywords = ['annotations', 'mypy', 'pyright', 'pytest', 'ty', 'typing']
 license = 'MIT'
 name = 'type-assert'
 readme = 'README.md'
@@ -39,10 +39,11 @@ type_assert = 'type_assert.plugin'
 
 [project.optional-dependencies]
 # A checker is whatever the project under test already uses; neither is required.
-all = ['type-assert[mypy,pyrefly,pyright]']
+all = ['type-assert[mypy,pyrefly,pyright,ty]']
 mypy = ['mypy>=1.11']
 pyrefly = ['pyrefly>=1.0']
 pyright = ['pyright>=1.1.390']
+ty = ['ty>=1.0']
 
 [project.urls]
 Homepage = 'https://github.com/user27182/type-assert'
