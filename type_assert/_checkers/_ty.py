@@ -25,8 +25,16 @@ _DIAGNOSTIC = re.compile(
     r'^(?P<path>.+?):(?P<line>\d+):\d+: (?P<severity>\w+)\[(?P<rule>[\w-]+)\] (?P<msg>.*)$'
 )
 
+# Characters a `src.include` pattern reads as syntax, the drive colon of a Windows path included.
+_GLOB_SYNTAX = re.compile(r'([:*?\[\]{}!\\])')
+
 # ty says this, then reports success, when its configuration leaves out every file it was given.
 _NO_FILES = 'No python files found'
+
+
+def _include_pattern(path: Path) -> str:
+    """Return a `src.include` pattern matching `path` alone."""
+    return _GLOB_SYNTAX.sub(r'\\\1', path.as_posix())
 
 
 class TyChecker(Checker):
@@ -79,7 +87,7 @@ class TyChecker(Checker):
             sys.executable,
             # The project's own `src.include` need not cover the cases or their copy.
             '--config',
-            f'src.include=[{json.dumps(str(checked))}]',
+            f'src.include=[{json.dumps(_include_pattern(checked))}]',
             *extra_args,
             # Last, because the output is parsed and has to stay parsable.
             '--output-format',

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import PureWindowsPath
 import subprocess
 
 import pytest
@@ -15,6 +16,7 @@ from type_assert._checkers import PyreflyChecker
 from type_assert._checkers import PyrightChecker
 from type_assert._checkers import TyChecker
 from type_assert._checkers._pyright import _extract_report
+from type_assert._checkers._ty import _include_pattern
 
 CLEAN = """\
 from type_assert import assert_types
@@ -309,6 +311,19 @@ class TestTyOutputHandling:
         sources = {path: WRONG} if copied else None
         found = TyChecker().run('cases', root=checker_root, cache_dir=None, sources=sources)
         assert [error.line for error in found[path.resolve()]] == [3]
+
+    def test_a_windows_path_is_a_valid_include_pattern(self):
+        path = PureWindowsPath(r'C:\Users\me\cases')
+        assert _include_pattern(path) == r'C\:/Users/me/cases'
+
+    def test_a_path_with_pattern_syntax_in_it_is_still_checked(self, checker_root):
+        root = checker_root / 'a[b]{c}'
+        directory = root / 'cases'
+        directory.mkdir(parents=True)
+        (directory / 'sample.py').write_text(WRONG, encoding='utf-8')
+        (root / 'ty.toml').write_text((checker_root / 'ty.toml').read_text(encoding='utf-8'))
+        (errors,) = TyChecker().run('cases', root=root, cache_dir=None).values()
+        assert [error.line for error in errors] == [3]
 
     def test_a_run_that_checked_no_files_is_refused(self, monkeypatch, tmp_path):
         # ty reports success when `src.exclude` matches every file it was given.
