@@ -862,3 +862,82 @@ def test_cases_split_by_checker_fold_into_one_case_each(project):
             '*::Box(??) -> error (type-assertion-failure) ?static: ty? XFAIL*',
         ]
     )
+
+
+NARROWED = """\
+from typing import TypeIs
+
+from type_assert import assert_types
+from type_assert import error
+from type_assert import expect
+
+
+class A: ...
+
+
+class B: ...
+
+
+def is_b(value: object) -> TypeIs[B]:
+    return isinstance(value, B)
+
+
+VALUE: A = A()
+
+"""
+
+
+class TestCheckerImports:
+    """A checker can be given imports of its own, for names only it knows."""
+
+    SOURCE = (
+        NARROWED
+        + """\
+assert_types(
+    VALUE if is_b(VALUE) else None,
+    expect(ty='Intersection[A, B] | None', others=error()),
+)
+"""
+    )
+    IMPORT = 'from ty_extensions import Intersection'
+
+    def test_a_name_only_one_checker_knows_resolves_for_that_checker(self, project):
+        pytester = project(self.SOURCE, checkers='ty')
+        result = pytester.runpytest('-v', '-o', f'type_assert_ty_imports={self.IMPORT}')
+        result.assert_outcomes(passed=2, skipped=1)
+        result.stdout.fnmatch_lines(['*-> Intersection?A, B? | None ?static: ty? PASSED*'])
+
+    def test_without_the_import_the_name_does_not_resolve(self, project):
+        result = project(self.SOURCE, checkers='ty').runpytest()
+        result.assert_outcomes(passed=1, skipped=1, failed=1)
+
+    def test_another_checker_is_not_given_them(self, project):
+        pytester = project(CLEAN, checkers='mypy ty')
+        result = pytester.runpytest('-o', f'type_assert_ty_imports={self.IMPORT}')
+        result.assert_outcomes(passed=7)
+
+    def test_the_imports_are_read_from_the_table(self, project, pytester):
+        project(self.SOURCE, checkers='ty')
+        pytester.makepyprojecttoml(f"[tool.type-assert]\nty-imports = ['{self.IMPORT}']\n")
+        pytester.runpytest().assert_outcomes(passed=2, skipped=1)
+
+    def test_an_error_is_still_reported_on_its_own_line(self, project):
+        source = self.SOURCE.replace('Intersection[A, B]', 'Intersection[A, int]')
+        pytester = project(source, checkers='ty')
+        result = pytester.runpytest('-o', f'type_assert_ty_imports={self.IMPORT}')
+        result.assert_outcomes(passed=1, skipped=1, failed=1)
+        result.stdout.fnmatch_lines(['sample.py:20: *'])
+
+    def test_a_checker_that_reads_files_as_they_are_reads_the_imports_too(self, project, pytester):
+        write_pyrefly_config(pytester.path)
+        source = CLEAN.replace('int)', "'Sized')")
+        pytester = project(source, checkers='pyrefly')
+        result = pytester.runpytest('-o', 'type_assert_pyrefly_imports=from typing import Sized')
+        result.assert_outcomes(passed=3, skipped=1, failed=1)
+        result.stdout.fnmatch_lines(['*assert_type(int, Sized) failed*'])
+
+    @pytest.mark.parametrize('line', ['x = 1', 'import os; import sys', 'from', 'print(1)'])
+    def test_anything_but_one_import_statement_is_a_usage_error(self, project, line):
+        result = project(CLEAN).runpytest('-o', f'type_assert_ty_imports={line}')
+        result.stderr.fnmatch_lines(['*ty-imports takes one import statement per item, got *'])
+        assert result.ret == pytest.ExitCode.USAGE_ERROR

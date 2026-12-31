@@ -17,6 +17,7 @@ per configured checker.
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 import tomllib
 import traceback
@@ -32,6 +33,8 @@ from ._checkers import get_checker
 from ._share import run_once
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from ._cases import Case
     from ._cases import CaseFile
     from ._checkers import Checker
@@ -79,10 +82,20 @@ def pytest_addoption(parser: pytest.Parser) -> None:
             default=[],
         )
 
+        parser.addini(
+            checker_imports_ini(name),
+            f'Import statements, one per line, that only {name} reads in each case file, '
+            'for names in quoted types that only it knows.',
+            type='linelist',
+            default=[],
+        )
+
 
 def pytest_configure(config: pytest.Config) -> None:
     """Read the `[tool.type-assert]` table up front, so a bad one stops the run."""
     _table(config)
+    for name in CHECKERS:
+        checker_imports(config, name)
 
 
 def checker_args_ini(checker_name: str) -> str:
@@ -95,6 +108,16 @@ def table_args_key(checker_name: str) -> str:
     return f'{checker_name}-args'
 
 
+def checker_imports_ini(checker_name: str) -> str:
+    """Return the ini option holding the import statements only `checker_name` reads."""
+    return f'type_assert_{checker_name}_imports'
+
+
+def table_imports_key(checker_name: str) -> str:
+    """Return the `[tool.type-assert]` key holding the imports only `checker_name` reads."""
+    return f'{checker_name}-imports'
+
+
 def _table(config: pytest.Config) -> dict[str, str | list[str]]:
     """Return the validated `[tool.type-assert]` table of the rootdir's pyproject.toml."""
     if _TABLE_STASH in config.stash:
@@ -104,7 +127,9 @@ def _table(config: pytest.Config) -> dict[str, str | list[str]]:
     if path.is_file():
         with path.open('rb') as file:
             raw = tomllib.load(file).get('tool', {}).get(TABLE, {})
-    list_keys = {'checkers', *(table_args_key(name) for name in CHECKERS)}
+    list_keys = {'checkers'}
+    for name in CHECKERS:
+        list_keys |= {table_args_key(name), table_imports_key(name)}
     table: dict[str, str | list[str]] = {}
     for key, value in raw.items():
         if key == 'cases' and isinstance(value, str):
@@ -149,6 +174,25 @@ def configured_checkers(config: pytest.Config) -> list[str]:
 def checker_args(config: pytest.Config, checker_name: str) -> list[str]:
     """Return the extra command line arguments for `checker_name`."""
     return _list_setting(config, checker_args_ini(checker_name), table_args_key(checker_name))
+
+
+def checker_imports(config: pytest.Config, checker_name: str) -> list[str]:
+    """Return the import statements that only `checker_name` reads in each case file."""
+    key = table_imports_key(checker_name)
+    lines = [
+        line.strip()
+        for line in _list_setting(config, checker_imports_ini(checker_name), key)
+        if line.strip()
+    ]
+    for line in lines:
+        try:
+            body = ast.parse(line).body
+        except SyntaxError:
+            body = []
+        if len(body) != 1 or not isinstance(body[0], ast.Import | ast.ImportFrom):
+            msg = f'type-assert: {key} takes one import statement per item, got {line!r}.'
+            raise pytest.UsageError(msg)
+    return lines
 
 
 def cases_dir(config: pytest.Config) -> Path | None:
@@ -209,21 +253,22 @@ def _diagnostics(config: pytest.Config, checker_name: str) -> dict[Path, list[Di
                 root=root,
                 cache_dir=root / '.mypy_cache' / f'type_assert-{checker_name}',
                 extra_args=checker_args(config, checker_name),
-                sources=_sources(directory, checker),
+                sources=_sources(directory, checker, checker_imports(config, checker_name)),
             )
 
         cache[checker_name] = run_once(config, checker_name, run)
     return cache[checker_name]
 
 
-def _sources(directory: Path, checker: Checker) -> dict[Path, str]:
+def _sources(directory: Path, checker: Checker, imports: Sequence[str]) -> dict[Path, str]:
     """Return the text `checker` reads in place of each case file that needs one."""
     sources = {}
     for case_file in collect_cases(directory):
-        source = case_file.source_for(checker.name)
+        source = case_file.source_for(checker.name, imports)
         # A checker that needs no guard reads a file as it is, unless a case in it
-        # states what each checker infers.
-        if source is not None and (case_file.per_checker or not checker.checks_unreachable):
+        # states what each checker infers or the checker is given imports of its own.
+        as_it_is = checker.checks_unreachable and not case_file.per_checker and not imports
+        if source is not None and not as_it_is:
             sources[case_file.path] = source
     return sources
 

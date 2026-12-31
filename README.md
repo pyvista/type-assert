@@ -269,8 +269,27 @@ assert_types(pick(values), expect(mypy=list[int], ty=error('type-assertion-failu
 
 A checker run directly on the case file, or an editor, sees the `expect(...)` call
 where a type belongs and reports it. The plugin gives each checker a copy of the file
-with its own type in place of the call. Names that only one checker knows, such as
-those of `ty_extensions`, have to resolve under every configured checker or be quoted.
+with its own type in place of the call.
+
+### Names that only one checker knows
+
+A quoted type can use a name that only one checker can import, such as those of
+`ty_extensions`. Give that checker the import in `<checker>-imports`:
+
+```toml
+[tool.type-assert]
+ty-imports = ['from ty_extensions import Intersection']
+```
+
+```python
+assert_types(narrowed, expect(mypy=error(), ty='Intersection[A, B] | None'))
+```
+
+- Each item is one import statement.
+- Only that checker reads the imports, in its copy of every case file, so the case
+  file carries no import that the other checkers or a linter would trip over.
+- The names are for quoted types. They do not exist when the file runs.
+- A checker run directly on the case file, or an editor, does not know the names.
 
 ## Skipping a case at runtime
 
