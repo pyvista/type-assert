@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
+from dataclasses import field
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Never
 from typing import NoReturn
+
+from ._checkers import CHECKERS
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -16,6 +19,8 @@ if TYPE_CHECKING:
 
 ASSERTION = 'assert_types'
 SKIP_BLOCK = 'skip_runtime'
+EXPECT = 'expect'
+REJECTS = 'rejects'
 #: Prefixed to each case when a checker reads the file. See `_guarded`.
 GUARD = "if __name__ == '': "
 
@@ -45,11 +50,34 @@ class Case:
     quoted: bool = False
     #: The `skip_runtime(...)` call of the `with` block holding this case, if any.
     skip_code: CodeType | None = None
+    #: The type each checker named in an `expect(...)` infers instead of the shared one.
+    inferred: dict[str, str] = field(default_factory=dict)
+    #: The error code each checker named with `rejects(...)` reports, `None` for any error.
+    rejected: dict[str, str | None] = field(default_factory=dict)
+    #: Where the `expect(...)` call sits, and the text each checker reads in its place.
+    views: ExpectedViews | None = None
 
     @property
     def id(self) -> str:
         """Return the test id, which reads as the claim the case makes."""
         return f'{self.expression} -> {self.expected}'
+
+    def claim(self, checker: str) -> str:
+        """Return the claim the case makes about one checker."""
+        if checker in self.rejected:
+            code = self.rejected[checker]
+            return f'{self.expression} -> rejected' + ('' if code is None else f' ({code})')
+        return f'{self.expression} -> {self.inferred.get(checker, self.expected)}'
+
+
+@dataclass(frozen=True)
+class ExpectedViews:
+    """The span of an `expect(...)` call, and what stands there for each checker."""
+
+    #: First line, byte column, last line and end byte column, as `ast` counts them.
+    span: tuple[int, int, int, int]
+    shared: str
+    by_checker: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -64,6 +92,18 @@ class CaseFile:
     #: expression never returns does not hide the cases after it. See `_guarded`.
     checked_source: str | None = None
     error: str | None = None
+    source: str | None = None
+
+    @property
+    def per_checker(self) -> bool:
+        """Tell whether any case states its own expectation for some checker."""
+        return any(case.views is not None for case in self.cases)
+
+    def source_for(self, checker: str) -> str | None:
+        """Return the file as `checker` reads it, or `None` for a file that did not parse."""
+        if self.source is None:
+            return None
+        return _guarded(_expected_for(self.source, self.cases, checker), self.cases)
 
     @property
     def name(self) -> str:
@@ -183,6 +223,97 @@ def _guarded(source: str, cases: Sequence[Case]) -> str:
     return ''.join(lines)
 
 
+def _expected_for(source: str, cases: Sequence[Case], checker: str | None) -> str:
+    """Return `source` with each `expect(...)` replaced by the type `checker` is held to."""
+    raw = source.encode('utf-8')
+    starts = [0]
+    for line in raw.splitlines(keepends=True):
+        starts.append(starts[-1] + len(line))
+    edits = []
+    for case in cases:
+        if case.views is None:
+            continue
+        first, start, last, end = case.views.span
+        text = case.views.by_checker.get(checker or '', case.views.shared)
+        # Padded with the newlines the call spanned, so every later line keeps its number.
+        edits.append(
+            (starts[first - 1] + start, starts[last - 1] + end, text + '\n' * (last - first))
+        )
+    for begin, stop, text in sorted(edits, reverse=True):
+        raw = raw[:begin] + text.encode('utf-8') + raw[stop:]
+    return raw.decode('utf-8')
+
+
+def _type_text(node: ast.expr, path: Path, lineno: int) -> tuple[str, str]:
+    """Return a type as a test id shows it, and as a checker is given it."""
+    text, quoted = _expected_type(node, path, lineno)
+    return text, repr(text) if quoted else text
+
+
+def _rejection(node: ast.expr, path: Path, lineno: int) -> tuple[bool, str | None]:
+    """Tell whether `node` is a `rejects(...)` call, and return the error code it names."""
+    if not (
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == REJECTS
+    ):
+        return False, None
+    codes = [
+        arg.value
+        for arg in node.args
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value
+    ]
+    if node.keywords or len(node.args) > 1 or len(codes) != len(node.args):
+        msg = f'{path.name}:{lineno}: `{REJECTS}` takes at most one error code, as a string.'
+        raise CaseError(msg)
+    return True, codes[0] if codes else None
+
+
+def _expectations(
+    node: ast.expr, path: Path, lineno: int
+) -> tuple[ast.expr, dict[str, str], dict[str, str | None], ExpectedViews] | None:
+    """Read an `expect(shared, checker=...)` call, or return `None` if `node` is not one."""
+    if not (
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == EXPECT
+    ):
+        return None
+    where = f'{path.name}:{lineno}'
+    names = [keyword.arg for keyword in node.keywords]
+    if len(node.args) != 1 or isinstance(node.args[0], ast.Starred) or None in names or not names:
+        msg = (
+            f'{where}: `{EXPECT}` takes the shared type, then at least one checker by name, '
+            f"for example `{EXPECT}(int, ty='Literal[1]')`."
+        )
+        raise CaseError(msg)
+    unknown = sorted(name for name in names if name is not None and name not in CHECKERS)
+    if unknown:
+        known = ', '.join(sorted(CHECKERS))
+        msg = f'{where}: `{EXPECT}` names unknown checker(s) {", ".join(unknown)}. Known: {known}.'
+        raise CaseError(msg)
+
+    shared = node.args[0]
+    shared_text, shared_source = _type_text(shared, path, lineno)
+    inferred: dict[str, str] = {}
+    rejected: dict[str, str | None] = {}
+    by_checker: dict[str, str] = {}
+    for keyword in node.keywords:
+        assert keyword.arg is not None
+        is_rejection, code = _rejection(keyword.value, path, lineno)
+        if is_rejection:
+            rejected[keyword.arg] = code
+            continue
+        text, source = _type_text(keyword.value, path, lineno)
+        if text == shared_text:
+            msg = (
+                f'{where}: `{EXPECT}` gives {keyword.arg} the shared type {text!r}. '
+                f'Name a checker only where it differs.'
+            )
+            raise CaseError(msg)
+        inferred[keyword.arg] = text
+        by_checker[keyword.arg] = source
+    span = (node.lineno, node.col_offset, node.end_lineno or node.lineno, node.end_col_offset or 0)
+    views = ExpectedViews(span=span, shared=shared_source, by_checker=by_checker)
+    return shared, inferred, rejected, views
+
+
 def _case_call(node: ast.AST) -> ast.Call | None:
     """Return the `assert_types` call a top-level statement makes, if it makes one."""
     if not isinstance(node, ast.Expr):
@@ -282,8 +413,19 @@ def _parse_case_file(path: Path) -> CaseFile:
         if len(call.args) != 2:
             msg = f'{path.name}:{node.lineno}: `{ASSERTION}` takes an expression and a type.'
             raise CaseError(msg)
-        expected, quoted = _expected_type(call.args[1], path, node.lineno)
-        module = ast.Module(body=[node], type_ignores=[])
+        inferred: dict[str, str] = {}
+        rejected: dict[str, str | None] = {}
+        views = None
+        statement: ast.stmt = node
+        expected_node = call.args[1]
+        expectations = _expectations(expected_node, path, node.lineno)
+        if expectations is not None:
+            # The value is checked once, against the shared type, whoever checks the case.
+            expected_node, inferred, rejected, views = expectations
+            shared_call = ast.Call(func=call.func, args=[call.args[0], expected_node], keywords=[])
+            statement = ast.copy_location(ast.Expr(ast.copy_location(shared_call, call)), node)
+        expected, quoted = _expected_type(expected_node, path, node.lineno)
+        module = ast.Module(body=[statement], type_ignores=[])
         cases.append(
             Case(
                 path=path,
@@ -304,6 +446,9 @@ def _parse_case_file(path: Path) -> CaseFile:
                     str(path),
                     'eval',
                 ),
+                inferred=inferred,
+                rejected=rejected,
+                views=views,
             )
         )
 
@@ -313,7 +458,8 @@ def _parse_case_file(path: Path) -> CaseFile:
         cases=tuple(cases),
         setup_lines=frozenset(range(1, len(source.splitlines()) + 1)) - case_lines,
         setup_code=setup_code,
-        checked_source=_guarded(source, cases),
+        checked_source=_guarded(_expected_for(source, cases, None), cases),
+        source=source,
     )
 
 

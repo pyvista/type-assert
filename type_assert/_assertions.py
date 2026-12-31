@@ -38,6 +38,7 @@ else:
     from pycroscope.runtime import type_from_runtime
 
     from ._exact import mismatch
+    from ._expect import expect
 
     @functools.cache
     def _checker() -> Checker:
@@ -46,6 +47,8 @@ else:
 
     def assert_types(value: object, expected: Any) -> object:
         """Assert `value` is assignable to `expected` at runtime, and return it."""
+        if isinstance(expected, expect):
+            expected = expected.shared
         if isinstance(expected, str):
             expected = _resolve(expected, sys._getframe(1))
         # pycroscope's own `get_assignability_error` memoises against a module-global

@@ -517,3 +517,12 @@ def test_a_long_repr_is_shortened_in_the_failure():
     (line,) = [line for line in str(failure.value).splitlines() if 'is str' in line]
     assert '...' in line
     assert len(line) < 200
+
+
+def test_an_expectation_is_checked_against_its_shared_type():
+    from type_assert import expect
+    from type_assert import rejects
+
+    assert_types(1, expect(int, ty='Literal[1]', mypy=rejects('misc')))
+    with pytest.raises(AssertionError, match='not assignable'):
+        assert_types(1, expect(str, ty='Literal[1]'))

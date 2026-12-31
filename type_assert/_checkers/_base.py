@@ -22,6 +22,8 @@ class Diagnostic:
     path: Path
     line: int
     message: str
+    #: The checker's own name for the kind of error, when it gives one.
+    code: str | None = None
 
 
 class Checker:
@@ -36,6 +38,8 @@ class Checker:
     name: str
     #: Distribution to install to get it, when it is missing.
     distribution: str
+    #: Whether it checks a case after one that never returns, so needs no guard.
+    checks_unreachable = False
 
     def run(
         self,

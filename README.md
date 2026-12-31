@@ -174,8 +174,8 @@ cases/basics.py::sorted({'b', 'a'}) -> list[str] [static: pyright]
 ```
 
 The runtime test is not repeated, since the value does not depend on who checked it.
-Bear in mind that two checkers do not always infer the same type for the same
-expression, so a case that satisfies one may need rewording to satisfy both.
+Two checkers do not always infer the same type for the same expression. A case can say
+so, see [When checkers disagree](#when-checkers-disagree).
 
 Each checker reads the project's own configuration. Arguments for the cases alone go in
 `<checker>-args`:
@@ -186,6 +186,59 @@ mypy-args = ['--warn-unused-ignores']
 ```
 
 Adding a backend is a single module — see `type_assert/_checkers/`.
+
+## When checkers disagree
+
+Where one checker infers a different type from the rest, wrap the expected type in
+`expect` and name that checker:
+
+```python
+from type_assert import assert_types, expect
+
+assert_types(max(1, 2), expect(int, ty='Literal[1, 2]'))
+```
+
+- The first argument is the shared type. Every checker not named is held to it.
+- Each keyword names a checker and the type that checker infers instead, written as
+  a type or as a string.
+- Each checker is held exactly to its own type, so the case fails for a named checker
+  once it stops disagreeing.
+- The value is checked once, against the shared type.
+
+Each static test is named after the claim it makes about its checker:
+
+```text
+cases/basics.py::max(1, 2) -> int [runtime]
+cases/basics.py::max(1, 2) -> int [static: mypy]
+cases/basics.py::max(1, 2) -> Literal[1, 2] [static: ty]
+```
+
+### A checker that rejects the case
+
+Where a checker reports an error instead of inferring a type that can be written, say
+so with `rejects`:
+
+```python
+from type_assert import assert_types, expect, rejects
+
+assert_types(pick(values), expect(list[int], ty=rejects('no-matching-overload')))
+assert_types(pick(values), expect(list[int], ty=rejects()))
+```
+
+- `rejects('code')` passes only when the checker reports an error with that code on the
+  case. The code is the checker's own: a mypy error code, a ty or pyright rule, a
+  pyrefly error kind.
+- `rejects()` passes for any error on the case. Prefer a code, since a wrong type is
+  also an error.
+- The case fails for that checker once it reports no error, which is the signal to
+  remove the `rejects`.
+
+### Reading such a file outside the plugin
+
+A checker run directly on the case file, or an editor, sees the `expect(...)` call
+where a type belongs and reports it. The plugin gives each checker a copy of the file
+with its own type in place of the call. Names that only one checker knows, such as
+those of `ty_extensions`, have to resolve under every configured checker or be quoted.
 
 ## Skipping a case at runtime
 
@@ -239,7 +292,9 @@ in a `skip_runtime` block is still skipped. mypy reads the guarded text through 
 and ty have no equivalent, so they read a copy of the cases directory made outside the project:
 imports relative to that directory resolve inside the copy, absolute ones resolve from
 the project as before, and settings scoped to the directory's path do not reach it.
-pyrefly checks unreachable code on its own and reads the files as they are.
+pyrefly checks unreachable code on its own and reads the files as they are, except a file
+with an `expect` case, which it reads from such a copy under the project's pyrefly
+configuration.
 
 ## Running the cases on their own
 

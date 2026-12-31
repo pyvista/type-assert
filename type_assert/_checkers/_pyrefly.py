@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import tomllib
 from typing import TYPE_CHECKING
 
 from ._base import Checker
@@ -19,6 +22,9 @@ if TYPE_CHECKING:
 # `ERROR path:line:col-col: message`, the shape of `--output-format min-text`.
 _DIAGNOSTIC = re.compile(r'^ERROR (?P<path>.+?):(?P<line>\d+):\d+(?:-\d+)?: (?P<msg>.*)$')
 
+# The error kind pyrefly ends a message with.
+_CODE = re.compile(r'\[(?P<code>[\w-]+)\]$')
+
 # pyrefly says this, then checks nothing at all and reports success.
 _NO_CONFIG = 'No `pyrefly.toml` found'
 
@@ -28,6 +34,7 @@ class PyreflyChecker(Checker):
 
     name = 'pyrefly'
     distribution = 'pyrefly'
+    checks_unreachable = True
 
     def run(
         self,
@@ -41,13 +48,26 @@ class PyreflyChecker(Checker):
         """Type-check `package` from `root` and return pyrefly's errors keyed by file.
 
         pyrefly discovers the project's own configuration from `root`, and unlike
-        the others it will not check anything without one -- see below.
+        the others it will not check anything without one -- see below. pyrefly
+        has no way to check one text in place of another, so given `sources` it
+        checks a copy of the package made outside the project, with those files
+        replaced, under the project's configuration, and reports on the originals.
         """
         del cache_dir  # pyrefly keeps no cache of its own to point elsewhere.
-        # pyrefly checks code the others consider unreachable, so the files on disk
-        # already read each case on its own.
-        del sources
         target = Path(root) / Path(*package.split('.'))
+        if not sources:
+            return self._run(target, root=root, extra_args=extra_args, checked=target)
+        with tempfile.TemporaryDirectory(prefix='type_assert-pyrefly-') as directory:
+            mirror = Path(directory).resolve() / target.name
+            shutil.copytree(target, mirror, ignore=shutil.ignore_patterns('__pycache__'))
+            for path, text in sources.items():
+                (mirror / path.relative_to(target)).write_text(text, encoding='utf-8')
+            return self._run(target, root=root, extra_args=extra_args, checked=mirror)
+
+    def _run(
+        self, target: Path, *, root: Path, extra_args: Sequence[str], checked: Path
+    ) -> dict[Path, list[Diagnostic]]:
+        """Run pyrefly on `checked` and report its errors as errors in `target`."""
         # pyrefly reports success for a path that does not exist, where mypy and
         # pyright both refuse. Refuse here too: passing for nothing is the one
         # outcome a checker must never produce.
@@ -62,10 +82,12 @@ class PyreflyChecker(Checker):
             '--python-interpreter-path',
             sys.executable,
             *extra_args,
+            *_config_args(root, extra_args, mirrored=checked != target),
             # Last, because the output is parsed and has to stay parsable.
             '--output-format',
             'min-text',
-            str(target),
+            # A copy lies outside the project, where pyrefly matches files but not a directory.
+            str(target) if checked == target else str(checked / '**' / '*.py'),
         ]
 
         try:
@@ -99,7 +121,29 @@ class PyreflyChecker(Checker):
             if match is None:
                 continue
             path = (Path(root) / match['path']).resolve()
+            if checked != target:
+                path = (target / path.relative_to(checked.resolve())).resolve()
+            code = _CODE.search(match['msg'])
             diagnostics.setdefault(path, []).append(
-                Diagnostic(path=path, line=int(match['line']), message=match['msg'])
+                Diagnostic(
+                    path=path,
+                    line=int(match['line']),
+                    message=match['msg'],
+                    code=None if code is None else code['code'],
+                )
             )
         return diagnostics
+
+
+def _config_args(root: Path, extra_args: Sequence[str], *, mirrored: bool) -> list[str]:
+    """Return the arguments that give a copy outside the project the project's configuration."""
+    if not mirrored or any(arg.split('=', 1)[0] in {'--config', '-c'} for arg in extra_args):
+        return []
+    if (root / 'pyrefly.toml').is_file():
+        return ['--config', str(root / 'pyrefly.toml')]
+    pyproject = root / 'pyproject.toml'
+    if pyproject.is_file():
+        with pyproject.open('rb') as file:
+            if 'pyrefly' in tomllib.load(file).get('tool', {}):
+                return ['--config', str(pyproject)]
+    return []

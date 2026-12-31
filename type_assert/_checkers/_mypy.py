@@ -22,6 +22,9 @@ from ._base import Diagnostic
 _DIAGNOSTIC = re.compile(r'^(?P<path>.+?):(?P<line>\d+):(?:\d+:)? (?P<severity>\w+): (?P<msg>.*)$')
 
 # Runs `python -m mypy` with the arguments in the JSON file named by its first argument
+# The error code mypy ends a message with.
+_CODE = re.compile(r'\[(?P<code>[\w-]+)\]$')
+
 _BOOTSTRAP = """\
 import json, runpy, sys
 with open(sys.argv[1], encoding='utf-8') as file:
@@ -111,7 +114,13 @@ class MypyChecker(Checker):
             if match is None or match['severity'] != 'error':
                 continue
             path = (Path(root) / match['path']).resolve()
+            code = _CODE.search(match['msg'])
             diagnostics.setdefault(path, []).append(
-                Diagnostic(path=path, line=int(match['line']), message=match['msg'])
+                Diagnostic(
+                    path=path,
+                    line=int(match['line']),
+                    message=match['msg'],
+                    code=None if code is None else code['code'],
+                )
             )
         return diagnostics

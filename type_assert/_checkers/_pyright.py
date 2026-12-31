@@ -114,6 +114,11 @@ class PyrightChecker(Checker):
             # pyright counts lines from zero; everything else here counts from one.
             line = entry['range']['start']['line'] + 1
             diagnostics.setdefault(path, []).append(
-                Diagnostic(path=path, line=line, message=entry['message'].replace('\n', ' '))
+                Diagnostic(
+                    path=path,
+                    line=line,
+                    message=entry['message'].replace('\n', ' '),
+                    code=entry.get('rule'),
+                )
             )
         return diagnostics

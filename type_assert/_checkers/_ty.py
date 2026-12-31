@@ -134,6 +134,6 @@ class TyChecker(Checker):
             path = (target / reported.relative_to(checked.resolve())).resolve()
             message = f'{match["msg"]}  [{match["rule"]}]'
             diagnostics.setdefault(path, []).append(
-                Diagnostic(path=path, line=int(match['line']), message=message)
+                Diagnostic(path=path, line=int(match['line']), message=message, code=match['rule'])
             )
         return diagnostics

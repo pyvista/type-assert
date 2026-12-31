@@ -12,6 +12,7 @@ import json
 import pytest
 
 from tests.conftest import REPO_ROOT
+from tests.conftest import write_pyrefly_config
 
 CLEAN = """\
 from type_assert import assert_types
@@ -572,3 +573,138 @@ class TestToolTable:
         pytester = table_project("cases = 'cases'\n")
         result = pytester.runpytest('-p', 'no:type_assert', '--strict-config')
         assert result.ret == pytest.ExitCode.NO_TESTS_COLLECTED
+
+
+DISAGREE = """\
+from typing import Literal
+
+from type_assert import assert_types
+from type_assert import expect
+
+assert_types(max(1, 2), expect(int, ty='Literal[1, 2]'))
+assert_types(
+    1 + 1,
+    expect(int, pyright='Literal[2]', ty='Literal[2]'),
+)
+assert_types(len([1]), int)
+"""
+
+ALL_CHECKERS = 'mypy pyrefly pyright ty'
+
+
+class TestPerCheckerExpectations:
+    """One case can pin what each checker infers where the checkers disagree."""
+
+    @pytest.fixture
+    def disagreeing(self, project, pytester):
+        """Return a helper that lays out a project every checker can check."""
+        write_pyrefly_config(pytester.path)
+        return project
+
+    def test_each_checker_is_held_to_its_own_type(self, disagreeing):
+        result = disagreeing(DISAGREE, checkers=ALL_CHECKERS).runpytest('-v')
+        # The setup, and per case one runtime test and one static test per checker.
+        result.assert_outcomes(passed=1 + 3 * 5)
+        result.stdout.fnmatch_lines(
+            [
+                '*::max(1, 2) -> int ?runtime? PASSED*',
+                '*::max(1, 2) -> int ?static: mypy? PASSED*',
+                '*::max(1, 2) -> Literal?1, 2? ?static: ty? PASSED*',
+                '*::1 + 1 -> int ?static: pyrefly? PASSED*',
+                '*::1 + 1 -> Literal?2? ?static: pyright? PASSED*',
+            ]
+        )
+
+    @pytest.mark.parametrize('checker', ['mypy', 'pyrefly', 'pyright', 'ty'])
+    def test_a_shared_type_alone_does_not_hold_under_every_checker(self, disagreeing, checker):
+        source = DISAGREE.replace("expect(int, ty='Literal[1, 2]')", 'int')
+        source = source.replace("expect(int, pyright='Literal[2]', ty='Literal[2]')", 'int')
+        result = disagreeing(source, checkers=checker).runpytest()
+        # pyrefly accepts `int` for the sum of two literals, as mypy does.
+        failed = {'mypy': 0, 'pyrefly': 0, 'pyright': 1, 'ty': 2}[checker]
+        result.assert_outcomes(passed=7 - failed, failed=failed)
+
+    @pytest.mark.parametrize('checker', ['mypy', 'pyrefly', 'pyright', 'ty'])
+    def test_a_checker_that_stops_disagreeing_fails_its_case(self, disagreeing, checker):
+        source = DISAGREE.replace('len([1]), int', f"len([1]), expect(int, {checker}='bool')")
+        result = disagreeing(source, checkers=ALL_CHECKERS).runpytest()
+        result.assert_outcomes(passed=15, failed=1)
+        result.stdout.fnmatch_lines([f'*len(?1?) -> bool ?static: {checker}?*'])
+        result.stdout.fnmatch_lines([f'{checker} reported 1 error(s):'])
+
+    @pytest.mark.parametrize(
+        ('checker', 'code'),
+        [
+            ('pyrefly', 'assert-type'),
+            ('pyright', 'reportAssertTypeFailure'),
+            ('ty', 'type-assertion-failure'),
+        ],
+    )
+    def test_a_checker_can_be_expected_to_reject_a_case(self, disagreeing, checker, code):
+        source = f"""\
+from type_assert import assert_types
+from type_assert import expect
+from type_assert import rejects
+
+assert_types(1 + 1, expect(int, {checker}=rejects({code!r})))
+assert_types(1 + 2, expect(int, {checker}=rejects()))
+"""
+        result = disagreeing(source, checkers=f'mypy {checker}').runpytest('-v')
+        result.assert_outcomes(passed=7)
+        result.stdout.fnmatch_lines([f'*::1 + 1 -> rejected ({code}) ?static: {checker}? PASSED*'])
+
+    def test_mypy_can_be_expected_to_reject_a_case(self, disagreeing):
+        source = """\
+from type_assert import assert_types
+from type_assert import expect
+from type_assert import rejects
+
+assert_types(1 + 1, expect(Literal[2], mypy=rejects('assert-type')))
+"""
+        result = disagreeing(
+            'from typing import Literal\n' + source, checkers='mypy ty'
+        ).runpytest()
+        result.assert_outcomes(passed=4)
+
+    @pytest.mark.parametrize('checker', ['mypy', 'pyrefly', 'pyright', 'ty'])
+    def test_an_expected_rejection_fails_once_the_checker_passes(self, disagreeing, checker):
+        source = f"""\
+from type_assert import assert_types
+from type_assert import expect
+from type_assert import rejects
+
+assert_types(len([1]), expect(int, {checker}=rejects()))
+"""
+        result = disagreeing(source, checkers=ALL_CHECKERS).runpytest()
+        result.assert_outcomes(passed=5, failed=1)
+        result.stdout.fnmatch_lines(
+            [f'{checker} was expected to reject this case, but it reported no error.*']
+        )
+
+    def test_an_expected_rejection_fails_on_a_different_error(self, disagreeing):
+        source = """\
+from type_assert import assert_types
+from type_assert import expect
+from type_assert import rejects
+
+assert_types(1 + 1, expect(int, ty=rejects('no-matching-overload')))
+"""
+        result = disagreeing(source, checkers='mypy ty').runpytest()
+        result.assert_outcomes(passed=3, failed=1)
+        result.stdout.fnmatch_lines(
+            [
+                '*1 + 1 -> rejected (no-matching-overload) ?static: ty?*',
+                'ty was expected to report ?no-matching-overload? on this case, but did not.',
+                '*type-assertion-failure*',
+            ]
+        )
+
+    def test_a_malformed_expectation_fails_the_setup_test(self, disagreeing):
+        source = DISAGREE.replace("ty='Literal[1, 2]'", "flake8='str'")
+        result = disagreeing(source).runpytest()
+        result.assert_outcomes(failed=1)
+        result.stdout.fnmatch_lines(['*unknown checker(s) flake8*'])
+
+    def test_the_views_are_shared_across_xdist_workers(self, disagreeing):
+        result = disagreeing(DISAGREE, checkers=ALL_CHECKERS).runpytest('-n', '2')
+        result.assert_outcomes(passed=16)

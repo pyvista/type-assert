@@ -20,6 +20,8 @@ from ._checkers import Checker as Checker
 from ._checkers import CheckerError as CheckerError
 from ._checkers import Diagnostic as Diagnostic
 from ._checkers import get_checker as get_checker
+from ._expect import expect as expect
+from ._expect import rejects as rejects
 from ._skip import skip_runtime as skip_runtime
 
 try:

@@ -426,3 +426,56 @@ class TestSources:
         path.write_text(source, encoding='utf-8')
         found = checker.run('cases', root=checker_root, cache_dir=None, sources={path: source})
         assert [error.line for error in found[path.resolve()]] == [5]
+
+
+class TestPyreflyReadsACopy:
+    """Given other text to check, pyrefly checks a copy under the project's configuration."""
+
+    def check(self, root, **kwargs):
+        """Check a wrong case in place of the clean one on disk."""
+        directory = root / 'cases'
+        directory.mkdir(exist_ok=True)
+        path = directory / 'sample.py'
+        path.write_text(CLEAN, encoding='utf-8')
+        found = PyreflyChecker().run(
+            'cases', root=root, cache_dir=None, sources={path: WRONG}, **kwargs
+        )
+        return path, found
+
+    def test_errors_are_reported_on_the_original_with_their_code(self, checker_root):
+        path, found = self.check(checker_root)
+        (error,) = found[path.resolve()]
+        assert error.line == 3
+        assert error.code == 'assert-type'
+
+    def test_a_pyproject_table_is_used_as_the_configuration(self, checker_root):
+        config = (checker_root / 'pyrefly.toml').read_text(encoding='utf-8')
+        (checker_root / 'pyrefly.toml').unlink()
+        (checker_root / 'pyproject.toml').write_text(f'[tool.pyrefly]\n{config}', encoding='utf-8')
+        path, found = self.check(checker_root)
+        assert [error.code for error in found[path.resolve()]] == ['assert-type']
+
+    def test_a_configuration_named_in_the_arguments_is_left_alone(self, checker_root):
+        other = checker_root / 'other.toml'
+        (checker_root / 'pyrefly.toml').rename(other)
+        path, found = self.check(checker_root, extra_args=['--config', str(other)])
+        assert [error.code for error in found[path.resolve()]] == ['assert-type']
+
+    def test_a_project_without_configuration_is_still_refused(self, checker_root):
+        (checker_root / 'pyrefly.toml').unlink()
+        (checker_root / 'pyproject.toml').write_text('[tool.other]\n', encoding='utf-8')
+        with pytest.raises(CheckerError, match='found no configuration'):
+            self.check(checker_root)
+
+
+@pytest.mark.parametrize(
+    ('checker', 'code'),
+    [
+        (MypyChecker(), 'assert-type'),
+        (PyrightChecker(), 'reportAssertTypeFailure'),
+        (TyChecker(), 'type-assertion-failure'),
+    ],
+)
+def test_a_diagnostic_carries_the_checkers_error_code(package, checker, code):
+    (error,) = package(WRONG, checker)['sample.py']
+    assert error.code == code
