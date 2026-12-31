@@ -115,11 +115,21 @@ class CaseFile:
         """Tell whether any case states its own expectation for some checker."""
         return any(case.stated is not None for case in self.cases)
 
-    def source_for(self, checker: str) -> str | None:
-        """Return the file as `checker` reads it, or `None` for a file that did not parse."""
+    def source_for(self, checker: str, imports: Sequence[str] = ()) -> str | None:
+        """Return the file as `checker` reads it, or `None` for a file that did not parse.
+
+        `imports` are import statements only this checker is given. They follow the
+        file's last line, so no line changes its number, and a quoted type can use
+        the names they bind.
+        """
         if self.source is None:
             return None
-        return _guarded(_expected_for(self.source, self.cases, checker), self.cases)
+        source = _guarded(_expected_for(self.source, self.cases, checker), self.cases)
+        if not imports:
+            return source
+        return (
+            source + '\n' * (not source.endswith('\n')) + ''.join(f'{line}\n' for line in imports)
+        )
 
     @property
     def name(self) -> str:
