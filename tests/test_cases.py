@@ -541,6 +541,13 @@ class TestPerCheckerExpectations:
         assert case_file.error is not None
         assert 'states no type' in case_file.error
 
+    @pytest.mark.parametrize('ending', ['\n', ''])
+    def test_imports_for_a_checker_follow_the_last_line(self, write, ending):
+        case_file = write('assert_types(len([1]), int)' + ending)
+        plain = case_file.source_for('ty')
+        seen = case_file.source_for('ty', ['import a', 'from b import c'])
+        assert seen == plain.removesuffix('\n') + '\nimport a\nfrom b import c\n'
+
     def test_a_file_without_such_a_case_reads_the_same_for_every_checker(self, write):
         case_file = write('assert_types(len([1]), int)\n')
         assert not case_file.per_checker
