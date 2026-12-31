@@ -530,7 +530,11 @@ class TestPerCheckerExpectations:
 
     @pytest.mark.parametrize(
         'stated',
-        ["expect(mypy=error('assert-type'))", "expect(ty=error(), others=error('assert-type'))"],
+        [
+            "expect(mypy=error('assert-type'))",
+            "expect(ty=error(), others=error('assert-type'))",
+            "expect(mypy=error(), others=error('assert-type-unspellable-subtype'))",
+        ],
     )
     def test_inferring_another_type_needs_a_type_stated(self, write, stated):
         case_file = write(f'assert_types(max(1, 2), {stated})\n', prelude=EXPECT_IMPORT)
