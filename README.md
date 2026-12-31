@@ -38,8 +38,9 @@ cases = 'tests/typing/cases'
 ```
 
 Each setting can also be given as a pytest ini option (`type_assert_cases`,
-`type_assert_checkers`, `type_assert_<checker>_args`). The table wins over an ini option,
-and `-o` on the command line wins over both. pytest checks only its own options, so the
+`type_assert_checkers`, `type_assert_<checker>_args`, `type_assert_<checker>_imports`).
+The table wins over an ini option, and `-o` on the command line wins over both. pytest
+checks only its own options, so the
 table stays valid where the plugin is not installed.
 
 Every `.py` file under that directory is a case file, subdirectories included, so cases
@@ -283,12 +284,15 @@ ty-imports = ['from ty_extensions import Intersection']
 ```
 
 ```python
-assert_types(narrowed, expect(mypy=error(), ty='Intersection[A, B] | None'))
+assert_types(narrowed, expect(mypy=error('assert-type'), ty='Intersection[A, B] | None'))
 ```
 
 - Each item is one import statement.
-- Only that checker reads the imports, in its copy of every case file, so the case
-  file carries no import that the other checkers or a linter would trip over.
+- Only that checker reads the imports, at the end of its copy of every case file, so
+  the case file carries no import that the other checkers or a linter would trip over.
+- An import the checker cannot resolve fails the file's `setup` test.
+- A name an import binds must not be one the case file already uses.
+- As a pytest ini option it is `type_assert_<checker>_imports`, one statement per line.
 - The names are for quoted types. They do not exist when the file runs.
 - A checker run directly on the case file, or an editor, does not know the names.
 

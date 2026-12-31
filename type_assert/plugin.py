@@ -190,7 +190,8 @@ def checker_imports(config: pytest.Config, checker_name: str) -> list[str]:
         except SyntaxError:
             body = []
         if len(body) != 1 or not isinstance(body[0], ast.Import | ast.ImportFrom):
-            msg = f'type-assert: {key} takes one import statement per item, got {line!r}.'
+            ini = checker_imports_ini(checker_name)
+            msg = f'type-assert: {key} ({ini}) takes one import statement per item, got {line!r}.'
             raise pytest.UsageError(msg)
     return lines
 
@@ -374,6 +375,22 @@ class SetupItem(_Item):
             errors = self.errors_on(checker_name, self.case_file.setup_lines)
             if errors:
                 pytest.fail(_report(self.case_file, checker_name, errors), pytrace=False)
+            self.check_imports(checker_name)
+
+    def check_imports(self, checker_name: str) -> None:
+        """Fail on an error one checker reports on an import only it is given."""
+        imports = checker_imports(self.config, checker_name)
+        last = len((self.case_file.source or '').splitlines())
+        reported = _diagnostics(self.config, checker_name).get(self.case_file.path.resolve(), [])
+        errors = [error for error in reported if last < error.line <= last + len(imports)]
+        if errors:
+            body = '\n'.join(
+                f'{imports[error.line - last - 1]}: {error.message}' for error in errors
+            )
+            key = table_imports_key(checker_name)
+            head = f'{checker_name} reported {len(errors)} error(s) on its imports from {key}:'
+            msg = f'{head}\n{body}'
+            pytest.fail(msg, pytrace=False)
 
 
 class _CaseItem(_Item):

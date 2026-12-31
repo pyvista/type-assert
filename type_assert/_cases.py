@@ -129,9 +129,8 @@ class CaseFile:
         source = _guarded(_expected_for(self.source, self.cases, checker), self.cases)
         if not imports:
             return source
-        return (
-            source + '\n' * (not source.endswith('\n')) + ''.join(f'{line}\n' for line in imports)
-        )
+        ended = source if source.endswith('\n') else source + '\n'
+        return ended + ''.join(f'{line}\n' for line in imports)
 
     @property
     def name(self) -> str:

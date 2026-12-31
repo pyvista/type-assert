@@ -923,9 +923,13 @@ assert_types(len([1]), expect(ty='Intersection[int, object]', others=int))
         result.stdout.fnmatch_lines(['*unresolved-reference*'])
 
     def test_another_checker_is_not_given_them(self, project):
-        pytester = project(CLEAN, checkers='mypy ty')
-        result = pytester.runpytest('-o', f'type_assert_ty_imports={self.IMPORT}')
-        result.assert_outcomes(passed=7)
+        source = CLEAN.replace('int)', "'Sized')")
+        pytester = project(source, checkers='mypy ty')
+        result = pytester.runpytest('-o', 'type_assert_ty_imports=from typing import Sized')
+        result.assert_outcomes(passed=4, skipped=1, failed=2)
+        result.stdout.fnmatch_lines(
+            ['*Name "Sized" is not defined*', '*does not match asserted type `Sized`*']
+        )
 
     def test_the_imports_are_read_from_the_table(self, project, pytester):
         project(self.SOURCE, checkers='ty')
@@ -939,16 +943,40 @@ assert_types(len([1]), expect(ty='Intersection[int, object]', others=int))
         result.assert_outcomes(passed=2, failed=1)
         result.stdout.fnmatch_lines(['sample.py:4: *'])
 
-    def test_a_checker_that_reads_files_as_they_are_reads_the_imports_too(self, project, pytester):
+    @pytest.mark.parametrize('checker', ['mypy', 'pyrefly', 'pyright', 'ty'])
+    def test_every_checker_reads_its_imports(self, project, pytester, checker):
         write_pyrefly_config(pytester.path)
-        source = CLEAN.replace('int)', "'Sized')")
-        pytester = project(source, checkers='pyrefly')
-        result = pytester.runpytest('-o', 'type_assert_pyrefly_imports=from typing import Sized')
-        result.assert_outcomes(passed=3, skipped=1, failed=1)
-        result.stdout.fnmatch_lines(['*assert_type(int, Sized) failed*'])
+        project(CLEAN.replace('int)', "'Whole')"), checkers=checker)
+        option = f'type_assert_{checker}_imports=from builtins import int as Whole'
+        pytester.runpytest('-o', option).assert_outcomes(passed=4, skipped=1)
+        pytester.runpytest().assert_outcomes(passed=3, skipped=1, failed=1)
+
+    @pytest.mark.parametrize('checker', ['mypy', 'pyrefly', 'pyright', 'ty'])
+    def test_an_import_the_checker_cannot_resolve_fails_the_setup(
+        self, project, pytester, checker
+    ):
+        write_pyrefly_config(pytester.path)
+        project(CLEAN, checkers=checker)
+        result = pytester.runpytest('-o', f'type_assert_{checker}_imports=import no_such_module')
+        result.assert_outcomes(passed=4, failed=1)
+        result.stdout.fnmatch_lines(
+            [
+                f'{checker} reported 1 error(s) on its imports from {checker}-imports:',
+                'import no_such_module: *',
+            ]
+        )
+
+    def test_a_bad_item_in_the_table_is_a_usage_error(self, project, pytester):
+        project(CLEAN)
+        pytester.makepyprojecttoml("[tool.type-assert]\nty-imports = ['x = 1']\n")
+        result = pytester.runpytest()
+        result.stderr.fnmatch_lines(['*ty-imports (type_assert_ty_imports) takes one import*'])
+        assert result.ret == pytest.ExitCode.USAGE_ERROR
 
     @pytest.mark.parametrize('line', ['x = 1', 'import os; import sys', 'from', 'print(1)'])
     def test_anything_but_one_import_statement_is_a_usage_error(self, project, line):
         result = project(CLEAN).runpytest('-o', f'type_assert_ty_imports={line}')
-        result.stderr.fnmatch_lines(['*ty-imports takes one import statement per item, got *'])
+        result.stderr.fnmatch_lines(
+            ['*ty-imports (type_assert_ty_imports) takes one import statement per item, got *']
+        )
         assert result.ret == pytest.ExitCode.USAGE_ERROR
