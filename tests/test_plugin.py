@@ -966,6 +966,17 @@ assert_types(len([1]), expect(ty='Intersection[int, object]', others=int))
             ]
         )
 
+    @pytest.mark.parametrize('checker', ['mypy', 'pyrefly', 'pyright', 'ty'])
+    def test_a_file_with_no_case_is_not_given_the_imports(self, project, pytester, checker):
+        write_pyrefly_config(pytester.path)
+        project(CLEAN.replace('int)', "'Whole')"), checkers=checker)
+        helper = pytester.path / 'cases' / 'helper.py'
+        helper.write_text('Whole = int\n', encoding='utf-8')
+        option = f'type_assert_{checker}_imports=from .helper import Whole'
+        result = pytester.runpytest('-o', option)
+        # The helper's setup, then the case file's setup and two cases.
+        result.assert_outcomes(passed=5, skipped=1)
+
     def test_a_bad_item_in_the_table_is_a_usage_error(self, project, pytester):
         project(CLEAN)
         pytester.makepyprojecttoml("[tool.type-assert]\nty-imports = ['x = 1']\n")
