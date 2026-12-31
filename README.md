@@ -288,8 +288,11 @@ assert_types(narrowed, expect(mypy=error('assert-type'), ty='Intersection[A, B] 
 ```
 
 - Each item is one import statement.
-- Only that checker reads the imports, at the end of its copy of every case file, so
-  the case file carries no import that the other checkers or a linter would trip over.
+- Only that checker reads the imports, at the end of its copy of every file that holds
+  a case, so the case file carries no import that the other checkers or a linter would
+  trip over.
+- A file in the cases directory with no case is not given them, so an import can name
+  such a helper module.
 - An import the checker cannot resolve fails the file's `setup` test.
 - A name an import binds must not be one the case file already uses.
 - As a pytest ini option it is `type_assert_<checker>_imports`, one statement per line.

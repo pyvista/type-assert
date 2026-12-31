@@ -265,10 +265,12 @@ def _sources(directory: Path, checker: Checker, imports: Sequence[str]) -> dict[
     """Return the text `checker` reads in place of each case file that needs one."""
     sources = {}
     for case_file in collect_cases(directory):
-        source = case_file.source_for(checker.name, imports)
+        # A file with no case has no quoted type to use the imports.
+        given = imports if case_file.cases else ()
+        source = case_file.source_for(checker.name, given)
         # A checker that needs no guard reads a file as it is, unless a case in it
         # states what each checker infers or the checker is given imports of its own.
-        as_it_is = checker.checks_unreachable and not case_file.per_checker and not imports
+        as_it_is = checker.checks_unreachable and not case_file.per_checker and not given
         if source is not None and not as_it_is:
             sources[case_file.path] = source
     return sources
@@ -379,7 +381,7 @@ class SetupItem(_Item):
 
     def check_imports(self, checker_name: str) -> None:
         """Fail on an error one checker reports on an import only it is given."""
-        imports = checker_imports(self.config, checker_name)
+        imports = checker_imports(self.config, checker_name) if self.case_file.cases else []
         last = len((self.case_file.source or '').splitlines())
         reported = _diagnostics(self.config, checker_name).get(self.case_file.path.resolve(), [])
         errors = [error for error in reported if last < error.line <= last + len(imports)]
