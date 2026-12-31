@@ -364,7 +364,7 @@ class StaticItem(_CaseItem):
         self.checker_name = checker_name
 
     def runtest(self) -> None:
-        """Assert the checker reports nothing on this case's lines, or fails it as expected."""
+        """Assert the checker reports nothing on this case, or the error the case expects."""
         name = self.checker_name
         case = self.case
         errors = self.errors_on(name, case.lines)
@@ -375,14 +375,14 @@ class StaticItem(_CaseItem):
                 f'or give `others=` for every checker the case does not name.'
             )
             pytest.fail(msg, pytrace=False)
-        if claim is None or not claim.xfail:
+        if claim is None or not claim.error:
             if errors:
                 pytest.fail(_report(self.case_file, name, errors), pytrace=False)
             return
         if not errors:
             msg = (
-                f'{name} was expected to fail this case, but it reported no error. '
-                f'State the type {name} infers in place of `xfail(...)`.'
+                f'{name} was expected to report an error on this case, but reported none. '
+                f'State the type {name} infers in place of `error(...)`.'
             )
             pytest.fail(msg, pytrace=False)
         if claim.code is not None and all(error.code != claim.code for error in errors):

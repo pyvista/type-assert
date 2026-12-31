@@ -400,7 +400,7 @@ class TestNeverCases:
         assert case.expression_code is not None
 
 
-EXPECT_IMPORT = IMPORT + 'from type_assert import expect\nfrom type_assert import xfail\n'
+EXPECT_IMPORT = IMPORT + 'from type_assert import expect\nfrom type_assert import error\n'
 
 
 class TestPerCheckerExpectations:
@@ -421,29 +421,34 @@ class TestPerCheckerExpectations:
         assert case.claim('pyright') == 'max(1, 2) -> unstated'
 
     def test_a_case_records_which_checker_fails_it(self, write):
-        stated = "expect(ty=xfail(code='some-rule'), mypy=xfail(), others=int)"
+        stated = "expect(ty=error('some-rule'), mypy=error(), others=int)"
         body = f'assert_types(len([1]), {stated})\n'
         (case,) = write(body, prelude=EXPECT_IMPORT).cases
-        assert case.claim('ty') == 'len([1]) -> xfail (some-rule)'
-        assert case.claim('mypy') == 'len([1]) -> xfail'
+        assert case.claim('ty') == 'len([1]) -> error (some-rule)'
+        assert case.claim('mypy') == 'len([1]) -> error'
         assert case.claim_for('ty').code == 'some-rule'
-        assert case.claim_for('mypy').xfail
+        assert case.claim_for('mypy').error
 
     def test_an_expected_failure_records_its_reason(self, write):
-        body = "assert_types(len([1]), expect(mypy=int, ty=xfail(code='a-rule', reason='why')))\n"
+        body = "assert_types(len([1]), expect(mypy=int, ty=error('a-rule', reason='why')))\n"
         (case,) = write(body, prelude=EXPECT_IMPORT).cases
         assert case.claim_for('ty').code == 'a-rule'
         assert case.claim_for('ty').reason == 'why'
         (case,) = write(
-            "assert_types(len([1]), expect(mypy=int, ty=xfail(reason='why')))\n",
+            "assert_types(len([1]), expect(mypy=int, ty=error(reason='why')))\n",
             'b.py',
             prelude=EXPECT_IMPORT,
         ).cases
         assert case.claim_for('ty').code is None
         assert case.claim_for('ty').reason == 'why'
 
+    def test_an_error_code_can_be_given_by_name(self, write):
+        body = "assert_types(len([1]), expect(mypy=int, ty=error(code='a-rule')))\n"
+        (case,) = write(body, prelude=EXPECT_IMPORT).cases
+        assert case.claim('ty') == 'len([1]) -> error (a-rule)'
+
     def test_each_checker_reads_the_type_it_is_held_to(self, write):
-        body = "assert_types(max(1, 2), expect(ty='Literal[1, 2]', mypy=xfail(), others=int))\n"
+        body = "assert_types(max(1, 2), expect(ty='Literal[1, 2]', mypy=error(), others=int))\n"
         case_file = write(body, prelude=EXPECT_IMPORT)
         assert f'{GUARD}assert_types(max(1, 2), int)\n' in case_file.source_for('pyright')
         assert f"{GUARD}assert_types(max(1, 2), 'Literal[1, 2]')\n" in case_file.source_for('ty')
@@ -452,7 +457,7 @@ class TestPerCheckerExpectations:
         assert case_file.per_checker
 
     def test_a_case_every_checker_fails_still_reads_as_an_assertion(self, write):
-        case_file = write('assert_types(len([1]), expect(mypy=xfail()))\n', prelude=EXPECT_IMPORT)
+        case_file = write('assert_types(len([1]), expect(mypy=error()))\n', prelude=EXPECT_IMPORT)
         assert f'{GUARD}assert_types(len([1]), object)\n' in case_file.source_for('mypy')
         case_file.run(case_file.cases[0])
 
@@ -498,7 +503,7 @@ class TestPerCheckerExpectations:
             case_file.run(case_file.cases[0])
 
     def test_an_expected_failure_states_nothing_about_the_value(self, write):
-        body = 'assert_types(len([1]), expect(mypy=int, ty=xfail()))\n'
+        body = 'assert_types(len([1]), expect(mypy=int, ty=error()))\n'
         case_file = write(body, prelude=EXPECT_IMPORT)
         case_file.run(case_file.cases[0])
 
@@ -509,7 +514,7 @@ class TestPerCheckerExpectations:
         assert "assert_types(len([1]), 'Missing[int]')" in case_file.source_for('ty')
 
     def test_a_case_with_no_type_the_runtime_can_build_is_skipped(self, write):
-        body = "assert_types(len([1]), expect(mypy='Missing', ty=xfail()))\n"
+        body = "assert_types(len([1]), expect(mypy='Missing', ty=error()))\n"
         case_file = write(body, prelude=EXPECT_IMPORT)
         with pytest.raises(CaseSkipped, match='none of the expected types'):
             case_file.run(case_file.cases[0])
@@ -556,15 +561,16 @@ class TestPerCheckerExpectations:
             ("expect(mypy=int, flake8='str')", 'unknown checker'),
             ("expect(ty='int', others=int)", 'only where it differs'),
             ("expect(mypy=int, ty='int')", 'only where it differs'),
-            ("expect(mypy=int, ty=xfail('a'))", 'takes `code` and `reason` by name'),
-            ('expect(mypy=int, ty=xfail(code=code))', 'takes `code` and `reason` by name'),
-            ('expect(mypy=int, ty=xfail(code=1))', 'takes `code` and `reason` by name'),
-            ("expect(mypy=int, ty=xfail(rule='a'))", 'takes `code` and `reason` by name'),
+            ("expect(mypy=int, ty=error('a', 'b'))", 'takes an error code and a `reason`'),
+            ("expect(mypy=int, ty=error('a', code='b'))", 'takes an error code and a `reason`'),
+            ('expect(mypy=int, ty=error(code=code))', 'takes an error code and a `reason`'),
+            ('expect(mypy=int, ty=error(1))', 'takes an error code and a `reason`'),
+            ("expect(mypy=int, ty=error(rule='a'))", 'takes an error code and a `reason`'),
             (
-                "expect(mypy=int, ty=xfail(code='a', reason=1))",
-                'takes `code` and `reason` by name',
+                "expect(mypy=int, ty=error('a', reason=1))",
+                'takes an error code and a `reason`',
             ),
-            ("expect(mypy=int, ty=xfail(**{'code': 'a'}))", 'takes `code` and `reason` by name'),
+            ("expect(mypy=int, ty=error(**{'code': 'a'}))", 'takes an error code and a `reason`'),
         ],
     )
     def test_a_malformed_expectation_is_reported(self, write, second, message):

@@ -225,27 +225,26 @@ cases/basics.py::max(1, 2) -> Literal[1, 2] [static: ty]
 - A quoted type that cannot be built at runtime is left to its checker. The runtime
   half is skipped only when no stated type can be built.
 
-### A checker that fails the case
+### A checker that reports an error
 
-Where a checker reports an error instead of inferring a type that can be written, mark
-it with `xfail`:
+Where a checker reports an error instead of inferring a type that can be written, say
+so with `error`:
 
 ```python
-from type_assert import assert_types, expect, xfail
+from type_assert import assert_types, error, expect
 
-assert_types(pick(values), expect(mypy=list[int], ty=xfail(code='no-matching-overload')))
-assert_types(pick(values), expect(mypy=list[int], ty=xfail(reason='ty issue 1234')))
+assert_types(pick(values), expect(mypy=list[int], ty=error('no-matching-overload')))
+assert_types(pick(values), expect(mypy=list[int], ty=error(reason='ty issue 1234')))
 ```
 
 - The checker's static test is reported as `xfailed` while the checker reports an error
   on the case, with the `reason` if one is given.
 - The test fails once the checker reports no error, which is the signal to state the
   type it now infers.
-- `xfail(code='...')` also fails when none of the errors has that code. The code is the
+- `error('code')` also fails when none of the errors has that code. The code is the
   checker's own: a mypy error code, a ty or pyright rule, a pyrefly error kind.
-- `xfail()` accepts any error. Prefer a code, since a wrong type is also an error.
-- `code` and `reason` are given by name.
-- An expected failure states nothing about the value, so it adds no runtime check.
+- `error()` accepts any error. Prefer a code, since a wrong type is also an error.
+- An expected error states nothing about the value, so it adds no runtime check.
 
 ### Reading such a file outside the plugin
 

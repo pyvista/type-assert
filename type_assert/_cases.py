@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 ASSERTION = 'assert_types'
 SKIP_BLOCK = 'skip_runtime'
 EXPECT = 'expect'
-XFAIL = 'xfail'
+ERROR = 'error'
 #: The `expect` keyword that speaks for every checker the case does not name.
 OTHERS = 'others'
 #: Prefixed to each case when a checker reads the file. See `_guarded`.
@@ -77,18 +77,18 @@ class Case:
 
 @dataclass(frozen=True)
 class Claim:
-    """What a case states about a checker: the type it infers, or that it fails the case."""
+    """What a case states about a checker: the type it infers, or that it reports an error."""
 
     #: The claim as a test id shows it.
     text: str
-    #: The type as the checker is given it, `None` for an expected failure.
+    #: The type as the checker is given it, `None` for an expected error.
     source: str | None = None
     #: Whether the type was written as a string.
     quoted: bool = False
-    xfail: bool = False
-    #: The error code an expected failure names, `None` for any error.
+    error: bool = False
+    #: The error code an expected error names, `None` for any error.
     code: str | None = None
-    #: Why the checker is expected to fail the case, when the case says.
+    #: Why the checker is expected to report an error, when the case says.
     reason: str | None = None
 
 
@@ -197,7 +197,7 @@ def run_stated(namespace: dict[str, Any], case: Case) -> None:
     # One check per distinct type, speaking for every checker it is stated for.
     names: dict[tuple[str, bool], list[str]] = {}
     for name, claim in case.stated.items():
-        if not claim.xfail:
+        if not claim.error:
             names.setdefault((claim.text, claim.quoted), []).append(name)
     built: list[tuple[str, str, Any]] = []
     unbuildable = []
@@ -316,28 +316,38 @@ def _expected_for(source: str, cases: Sequence[Case], checker: str | None) -> st
     return raw.decode('utf-8')
 
 
-def _xfail(node: ast.expr, path: Path, lineno: int) -> Claim | None:
-    """Read an `xfail(...)` call, or return `None` if `node` is not one."""
+def _error(node: ast.expr, path: Path, lineno: int) -> Claim | None:
+    """Read an `error(...)` call, or return `None` if `node` is not one."""
     if not (
-        isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == XFAIL
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == ERROR
     ):
         return None
     given = {keyword.arg: keyword.value for keyword in node.keywords}
+    repeated = len(given) != len(node.keywords)
+    if len(node.args) == 1 and 'code' not in given:
+        given['code'] = node.args[0]
+        positional = 0
+    else:
+        positional = len(node.args)
     texts = {
         name: value.value
         for name, value in given.items()
         if isinstance(value, ast.Constant) and isinstance(value.value, str) and value.value
     }
-    repeated = len(given) != len(node.keywords)
-    if node.args or repeated or not given.keys() <= {'code', 'reason'} or len(texts) != len(given):
+    if (
+        positional
+        or repeated
+        or not given.keys() <= {'code', 'reason'}
+        or len(texts) != len(given)
+    ):
         msg = (
-            f'{path.name}:{lineno}: `{XFAIL}` takes `code` and `reason` by name, each as a '
-            f"string, for example `{XFAIL}(code='no-matching-overload')`."
+            f'{path.name}:{lineno}: `{ERROR}` takes an error code and a `reason`, each as a '
+            f"string, for example `{ERROR}('no-matching-overload', reason='why')`."
         )
         raise CaseError(msg)
     code = texts.get('code')
-    text = XFAIL + ('' if code is None else f' ({code})')
-    return Claim(text=text, xfail=True, code=code, reason=texts.get('reason'))
+    text = ERROR + ('' if code is None else f' ({code})')
+    return Claim(text=text, error=True, code=code, reason=texts.get('reason'))
 
 
 def _expectations(
@@ -365,7 +375,7 @@ def _expectations(
     stated: dict[str, Claim] = {}
     for keyword in node.keywords:
         assert keyword.arg is not None
-        expected_failure = _xfail(keyword.value, path, lineno)
+        expected_failure = _error(keyword.value, path, lineno)
         if expected_failure is not None:
             stated[keyword.arg] = expected_failure
             continue
