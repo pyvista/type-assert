@@ -23,7 +23,9 @@ ERROR = 'error'
 #: The `expect` keyword that speaks for every checker the case does not name.
 OTHERS = 'others'
 #: The error codes with which the checkers report an asserted type that is not the inferred one.
-_MISMATCH_CODES = frozenset(checker.mismatch_code for checker in CHECKERS.values())
+_MISMATCH_CODES = frozenset(
+    code for checker in CHECKERS.values() for code in checker.mismatch_codes
+)
 Span = tuple[int, int, int, int]
 #: Prefixed to each case when a checker reads the file. See `_guarded`.
 GUARD = "if __name__ == '': "
@@ -307,7 +309,7 @@ def _guarded(source: str, cases: Sequence[Case]) -> str:
 
 def _asserts_mismatch(checker: str, claim: Claim) -> bool:
     """Tell whether an expected error is `checker` not inferring the type another checker does."""
-    codes = {CHECKERS[checker].mismatch_code} if checker in CHECKERS else _MISMATCH_CODES
+    codes = CHECKERS[checker].mismatch_codes if checker in CHECKERS else _MISMATCH_CODES
     return claim.error and claim.code in codes
 
 

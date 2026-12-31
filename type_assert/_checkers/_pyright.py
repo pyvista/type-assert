@@ -39,7 +39,7 @@ class PyrightChecker(Checker):
 
     name = 'pyright'
     distribution = 'pyright'
-    mismatch_code = 'reportAssertTypeFailure'
+    mismatch_codes = ('reportAssertTypeFailure',)
 
     def run(
         self,

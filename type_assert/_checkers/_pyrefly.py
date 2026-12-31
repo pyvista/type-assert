@@ -34,7 +34,7 @@ class PyreflyChecker(Checker):
 
     name = 'pyrefly'
     distribution = 'pyrefly'
-    mismatch_code = 'assert-type'
+    mismatch_codes = ('assert-type',)
     checks_unreachable = True
 
     def run(

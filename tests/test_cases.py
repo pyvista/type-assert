@@ -514,6 +514,7 @@ class TestPerCheckerExpectations:
             ('pyrefly', 'assert-type'),
             ('pyright', 'reportAssertTypeFailure'),
             ('ty', 'type-assertion-failure'),
+            ('ty', 'assert-type-unspellable-subtype'),
         ],
     )
     def test_a_checker_expected_to_infer_another_type_reads_that_type(self, write, checker, code):
@@ -529,7 +530,11 @@ class TestPerCheckerExpectations:
 
     @pytest.mark.parametrize(
         'stated',
-        ["expect(mypy=error('assert-type'))", "expect(ty=error(), others=error('assert-type'))"],
+        [
+            "expect(mypy=error('assert-type'))",
+            "expect(ty=error(), others=error('assert-type'))",
+            "expect(mypy=error(), others=error('assert-type-unspellable-subtype'))",
+        ],
     )
     def test_inferring_another_type_needs_a_type_stated(self, write, stated):
         case_file = write(f'assert_types(max(1, 2), {stated})\n', prelude=EXPECT_IMPORT)

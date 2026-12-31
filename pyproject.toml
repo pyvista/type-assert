@@ -4,7 +4,16 @@ requires = ['setuptools>=64', 'setuptools_scm>=8']
 
 [dependency-groups]
 dev = ['pre-commit', 'pytest-cov', { include-group = 'test' }]
-test = ['mypy', 'numpy', 'pyrefly', 'pyright', 'pytest', 'pytest-xdist', 'ty']
+test = [
+  'mypy',
+  'numpy',
+  'pyrefly',
+  'pyright',
+  'pytest',
+  'pytest-xdist',
+  'ty',
+  'typing-extensions',
+]
 
 [project]
 authors = [{ name = 'user27182' }]
