@@ -262,7 +262,8 @@ assert_types(pick(values), expect(mypy=list[int], ty=error('type-assertion-failu
 - That checker is given the type stated for another checker, so the case says it does
   not infer that type.
 - The codes are `assert-type` for mypy and pyrefly, `reportAssertTypeFailure` for
-  pyright, and `type-assertion-failure` or `assert-type-unspellable-subtype` for ty.
+  pyright, and for ty `type-assertion-failure`, or `assert-type-unspellable-subtype`
+  where the type it infers cannot be written.
 - The case has to state a type for at least one checker.
 
 ### Reading such a file outside the plugin

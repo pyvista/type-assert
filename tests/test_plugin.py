@@ -865,11 +865,10 @@ def test_cases_split_by_checker_fold_into_one_case_each(project):
 
 
 NARROWED = """\
-from typing import TypeIs
-
 from type_assert import assert_types
 from type_assert import error
 from type_assert import expect
+from typing_extensions import TypeIs
 
 
 class A: ...
