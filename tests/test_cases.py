@@ -421,7 +421,8 @@ class TestPerCheckerExpectations:
         assert case.claim('pyright') == 'max(1, 2) -> unstated'
 
     def test_a_case_records_which_checker_fails_it(self, write):
-        body = "assert_types(len([1]), expect(ty=xfail('some-rule'), mypy=xfail(), others=int))\n"
+        stated = "expect(ty=xfail(code='some-rule'), mypy=xfail(), others=int)"
+        body = f'assert_types(len([1]), {stated})\n'
         (case,) = write(body, prelude=EXPECT_IMPORT).cases
         assert case.claim('ty') == 'len([1]) -> xfail (some-rule)'
         assert case.claim('mypy') == 'len([1]) -> xfail'
@@ -429,7 +430,7 @@ class TestPerCheckerExpectations:
         assert case.claim_for('mypy').xfail
 
     def test_an_expected_failure_records_its_reason(self, write):
-        body = "assert_types(len([1]), expect(mypy=int, ty=xfail('a-rule', reason='why')))\n"
+        body = "assert_types(len([1]), expect(mypy=int, ty=xfail(code='a-rule', reason='why')))\n"
         (case,) = write(body, prelude=EXPECT_IMPORT).cases
         assert case.claim_for('ty').code == 'a-rule'
         assert case.claim_for('ty').reason == 'why'
@@ -555,11 +556,15 @@ class TestPerCheckerExpectations:
             ("expect(mypy=int, flake8='str')", 'unknown checker'),
             ("expect(ty='int', others=int)", 'only where it differs'),
             ("expect(mypy=int, ty='int')", 'only where it differs'),
-            ("expect(mypy=int, ty=xfail('a', 'b'))", 'at most one error code and a `reason`'),
-            ('expect(mypy=int, ty=xfail(code))', 'at most one error code and a `reason`'),
-            ('expect(mypy=int, ty=xfail(1))', 'at most one error code and a `reason`'),
-            ("expect(mypy=int, ty=xfail(code='a'))", 'at most one error code and a `reason`'),
-            ("expect(mypy=int, ty=xfail('a', reason=1))", 'at most one error code and a `reason`'),
+            ("expect(mypy=int, ty=xfail('a'))", 'takes `code` and `reason` by name'),
+            ('expect(mypy=int, ty=xfail(code=code))', 'takes `code` and `reason` by name'),
+            ('expect(mypy=int, ty=xfail(code=1))', 'takes `code` and `reason` by name'),
+            ("expect(mypy=int, ty=xfail(rule='a'))", 'takes `code` and `reason` by name'),
+            (
+                "expect(mypy=int, ty=xfail(code='a', reason=1))",
+                'takes `code` and `reason` by name',
+            ),
+            ("expect(mypy=int, ty=xfail(**{'code': 'a'}))", 'takes `code` and `reason` by name'),
         ],
     )
     def test_a_malformed_expectation_is_reported(self, write, second, message):

@@ -233,7 +233,7 @@ it with `xfail`:
 ```python
 from type_assert import assert_types, expect, xfail
 
-assert_types(pick(values), expect(mypy=list[int], ty=xfail('no-matching-overload')))
+assert_types(pick(values), expect(mypy=list[int], ty=xfail(code='no-matching-overload')))
 assert_types(pick(values), expect(mypy=list[int], ty=xfail(reason='ty issue 1234')))
 ```
 
@@ -241,9 +241,10 @@ assert_types(pick(values), expect(mypy=list[int], ty=xfail(reason='ty issue 1234
   on the case, with the `reason` if one is given.
 - The test fails once the checker reports no error, which is the signal to state the
   type it now infers.
-- `xfail('code')` also fails when none of the errors has that code. The code is the
+- `xfail(code='...')` also fails when none of the errors has that code. The code is the
   checker's own: a mypy error code, a ty or pyright rule, a pyrefly error kind.
 - `xfail()` accepts any error. Prefer a code, since a wrong type is also an error.
+- `code` and `reason` are given by name.
 - An expected failure states nothing about the value, so it adds no runtime check.
 
 ### Reading such a file outside the plugin

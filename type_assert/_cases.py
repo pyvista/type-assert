@@ -322,22 +322,22 @@ def _xfail(node: ast.expr, path: Path, lineno: int) -> Claim | None:
         isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == XFAIL
     ):
         return None
-    given = [*node.args, *(keyword.value for keyword in node.keywords)]
-    texts = [
-        arg.value
-        for arg in given
-        if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value
-    ]
-    keywords = [keyword.arg for keyword in node.keywords]
-    if len(node.args) > 1 or keywords not in ([], ['reason']) or len(texts) != len(given):
+    given = {keyword.arg: keyword.value for keyword in node.keywords}
+    texts = {
+        name: value.value
+        for name, value in given.items()
+        if isinstance(value, ast.Constant) and isinstance(value.value, str) and value.value
+    }
+    repeated = len(given) != len(node.keywords)
+    if node.args or repeated or not given.keys() <= {'code', 'reason'} or len(texts) != len(given):
         msg = (
-            f'{path.name}:{lineno}: `{XFAIL}` takes at most one error code and a `reason`, '
-            f'each as a string.'
+            f'{path.name}:{lineno}: `{XFAIL}` takes `code` and `reason` by name, each as a '
+            f"string, for example `{XFAIL}(code='no-matching-overload')`."
         )
         raise CaseError(msg)
-    code = texts[0] if node.args else None
+    code = texts.get('code')
     text = XFAIL + ('' if code is None else f' ({code})')
-    return Claim(text=text, xfail=True, code=code, reason=texts[-1] if keywords else None)
+    return Claim(text=text, xfail=True, code=code, reason=texts.get('reason'))
 
 
 def _expectations(

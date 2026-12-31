@@ -650,7 +650,7 @@ from type_assert import assert_types
 from type_assert import expect
 from type_assert import xfail
 
-assert_types(1 + 1, expect(mypy=int, {checker}=xfail({code!r})))
+assert_types(1 + 1, expect(mypy=int, {checker}=xfail(code={code!r})))
 assert_types(1 + 2, expect({checker}=xfail(), others=int))
 """
         result = disagreeing(source, checkers=f'mypy {checker}').runpytest('-v')
@@ -663,7 +663,7 @@ from type_assert import assert_types
 from type_assert import expect
 from type_assert import xfail
 
-assert_types(1 + 1, expect(ty=Literal[2], mypy=xfail('assert-type')))
+assert_types(1 + 1, expect(ty=Literal[2], mypy=xfail(code='assert-type')))
 """
         result = disagreeing(
             'from typing import Literal\n' + source, checkers='mypy ty'
@@ -691,14 +691,14 @@ from type_assert import assert_types
 from type_assert import expect
 from type_assert import xfail
 
-assert_types(1 + 1, expect(mypy=int, ty=xfail('type-assertion-failure', reason='ty keeps it')))
+assert_types(1 + 1, expect(mypy=int, ty=xfail(code='type-assertion-failure', reason='kept')))
 assert_types(1 + 2, expect(mypy=int, ty=xfail(reason='no code')))
 """
         result = disagreeing(source, checkers='mypy ty').runpytest('-rx')
         result.assert_outcomes(passed=5, xfailed=2)
         result.stdout.fnmatch_lines(
             [
-                'XFAIL *1 + 1 -> * - ty reports ?type-assertion-failure?: ty keeps it',
+                'XFAIL *1 + 1 -> * - ty reports ?type-assertion-failure?: kept',
                 'XFAIL *1 + 2 -> xfail ?static: ty? - ty reports an error: no code',
             ]
         )
@@ -709,7 +709,7 @@ from type_assert import assert_types
 from type_assert import expect
 from type_assert import xfail
 
-assert_types(1 + 1, expect(mypy=int, ty=xfail('no-matching-overload')))
+assert_types(1 + 1, expect(mypy=int, ty=xfail(code='no-matching-overload')))
 """
         result = disagreeing(source, checkers='mypy ty').runpytest()
         result.assert_outcomes(passed=3, failed=1)
@@ -804,7 +804,7 @@ assert_types(get(0), expect(mypy=str | int, ty=str | Literal[0]))
 assert_types(Box([A(), B()]), expect(mypy=Box[Base], ty=Box[A | B]))
 # With no items, each checker leaves the item type open in its own way
 assert_types(Box([]), expect(mypy=Box[Never], ty=Box[Any]))
-assert_types(Box([]), expect(mypy=Box[Never], ty=xfail('type-assertion-failure')))
+assert_types(Box([]), expect(mypy=Box[Never], ty=xfail(code='type-assertion-failure')))
 '''
 
 

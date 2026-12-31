@@ -525,6 +525,6 @@ def test_an_expectation_is_checked_against_every_type_it_states():
     from type_assert import expect
     from type_assert import xfail
 
-    assert_types(1, expect(mypy=int, ty='Literal[1]', pyright=xfail('x'), others=int))
+    assert_types(1, expect(mypy=int, ty='Literal[1]', pyright=xfail(code='x'), others=int))
     with pytest.raises(AssertionError, match='not assignable'):
         assert_types(1, expect(mypy=int, ty=Literal[2]))

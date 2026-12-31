@@ -8,7 +8,7 @@ from typing import Any
 class xfail:  # noqa: N801
     """Say a checker is expected to report an error on a case, optionally naming its code."""
 
-    def __init__(self, code: str | None = None, *, reason: str | None = None) -> None:
+    def __init__(self, *, code: str | None = None, reason: str | None = None) -> None:
         """Record the error code the checker is expected to report, and why."""
         self.code = code
         self.reason = reason
