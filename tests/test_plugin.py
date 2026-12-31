@@ -864,52 +864,27 @@ def test_cases_split_by_checker_fold_into_one_case_each(project):
     )
 
 
-NARROWED = """\
-from typing import TypeIs
-
-from type_assert import assert_types
-from type_assert import error
-from type_assert import expect
-
-
-class A: ...
-
-
-class B: ...
-
-
-def is_b(value: object) -> TypeIs[B]:
-    return isinstance(value, B)
-
-
-VALUE: A = A()
-
-"""
-
-
 class TestCheckerImports:
     """A checker can be given imports of its own, for names only it knows."""
 
-    SOURCE = (
-        NARROWED
-        + """\
-assert_types(
-    VALUE if is_b(VALUE) else None,
-    expect(ty='Intersection[A, B] | None', others=error()),
-)
+    SOURCE = """\
+from type_assert import assert_types
+from type_assert import expect
+
+assert_types(len([1]), expect(ty='Intersection[int, object]', others=int))
 """
-    )
     IMPORT = 'from ty_extensions import Intersection'
 
     def test_a_name_only_one_checker_knows_resolves_for_that_checker(self, project):
-        pytester = project(self.SOURCE, checkers='ty')
+        pytester = project(self.SOURCE, checkers='mypy ty')
         result = pytester.runpytest('-v', '-o', f'type_assert_ty_imports={self.IMPORT}')
-        result.assert_outcomes(passed=2, skipped=1)
-        result.stdout.fnmatch_lines(['*-> Intersection?A, B? | None ?static: ty? PASSED*'])
+        result.assert_outcomes(passed=4)
+        result.stdout.fnmatch_lines(['*-> Intersection?int, object? ?static: ty? PASSED*'])
 
     def test_without_the_import_the_name_does_not_resolve(self, project):
         result = project(self.SOURCE, checkers='ty').runpytest()
-        result.assert_outcomes(passed=1, skipped=1, failed=1)
+        result.assert_outcomes(passed=2, failed=1)
+        result.stdout.fnmatch_lines(['*unresolved-reference*'])
 
     def test_another_checker_is_not_given_them(self, project):
         pytester = project(CLEAN, checkers='mypy ty')
@@ -919,14 +894,14 @@ assert_types(
     def test_the_imports_are_read_from_the_table(self, project, pytester):
         project(self.SOURCE, checkers='ty')
         pytester.makepyprojecttoml(f"[tool.type-assert]\nty-imports = ['{self.IMPORT}']\n")
-        pytester.runpytest().assert_outcomes(passed=2, skipped=1)
+        pytester.runpytest().assert_outcomes(passed=3)
 
     def test_an_error_is_still_reported_on_its_own_line(self, project):
-        source = self.SOURCE.replace('Intersection[A, B]', 'Intersection[A, int]')
+        source = self.SOURCE.replace('Intersection[int, object]', 'Intersection[int, str]')
         pytester = project(source, checkers='ty')
         result = pytester.runpytest('-o', f'type_assert_ty_imports={self.IMPORT}')
-        result.assert_outcomes(passed=1, skipped=1, failed=1)
-        result.stdout.fnmatch_lines(['sample.py:20: *'])
+        result.assert_outcomes(passed=2, failed=1)
+        result.stdout.fnmatch_lines(['sample.py:4: *'])
 
     def test_a_checker_that_reads_files_as_they_are_reads_the_imports_too(self, project, pytester):
         write_pyrefly_config(pytester.path)
