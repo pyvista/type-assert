@@ -359,7 +359,7 @@ class TestArrays:
 
 
 @pytest.mark.parametrize(('value', 'expected'), REJECTED)
-def test_error(value, expected):
+def test_rejects(value, expected):
     with pytest.raises(AssertionError, match='not assignable'):
         assert_types(value, expected)
 

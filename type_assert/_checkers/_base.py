@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
+import shutil
+import tempfile
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from collections.abc import Mapping
     from collections.abc import Sequence
-    from pathlib import Path
 
 
 class CheckerError(Exception):
@@ -26,6 +30,18 @@ class Diagnostic:
     code: str | None = None
 
 
+@contextmanager
+def mirrored(target: Path, sources: Mapping[Path, str], *, name: str) -> Iterator[Path]:
+    """Yield a copy of `target` made outside the project, with `sources` in place of its files."""
+    with tempfile.TemporaryDirectory(prefix=f'type_assert-{name}-') as directory:
+        # Resolved, because a checker may name a module by its real path.
+        mirror = Path(directory).resolve() / target.name
+        shutil.copytree(target, mirror, ignore=shutil.ignore_patterns('__pycache__'))
+        for path, text in sources.items():
+            (mirror / path.relative_to(target)).write_text(text, encoding='utf-8')
+        yield mirror
+
+
 class Checker:
     """Runs a type checker over a package and returns its errors keyed by file.
 
@@ -38,6 +54,8 @@ class Checker:
     name: str
     #: Distribution to install to get it, when it is missing.
     distribution: str
+    #: The code of the error it reports when an asserted type is not the inferred one.
+    mismatch_code: str
     #: Whether it checks a case after one that never returns, so needs no guard.
     checks_unreachable = False
 

@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
-import tempfile
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -17,6 +15,7 @@ if TYPE_CHECKING:
 from ._base import Checker
 from ._base import CheckerError
 from ._base import Diagnostic
+from ._base import mirrored
 
 
 def _extract_report(stdout: str) -> dict | None:
@@ -40,6 +39,7 @@ class PyrightChecker(Checker):
 
     name = 'pyright'
     distribution = 'pyright'
+    mismatch_code = 'reportAssertTypeFailure'
 
     def run(
         self,
@@ -65,11 +65,7 @@ class PyrightChecker(Checker):
         target = Path(root) / Path(*package.split('.'))
         if not sources:
             return self._run(target, root=root, extra_args=extra_args, checked=target)
-        with tempfile.TemporaryDirectory(prefix='type_assert-pyright-') as directory:
-            mirror = Path(directory) / target.name
-            shutil.copytree(target, mirror, ignore=shutil.ignore_patterns('__pycache__'))
-            for path, text in sources.items():
-                (mirror / path.relative_to(target)).write_text(text, encoding='utf-8')
+        with mirrored(target, sources, name=self.name) as mirror:
             return self._run(target, root=root, extra_args=extra_args, checked=mirror)
 
     def _run(

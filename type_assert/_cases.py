@@ -22,6 +22,9 @@ EXPECT = 'expect'
 ERROR = 'error'
 #: The `expect` keyword that speaks for every checker the case does not name.
 OTHERS = 'others'
+#: The error codes with which the checkers report an asserted type that is not the inferred one.
+_MISMATCH_CODES = frozenset(checker.mismatch_code for checker in CHECKERS.values())
+Span = tuple[int, int, int, int]
 #: Prefixed to each case when a checker reads the file. See `_guarded`.
 GUARD = "if __name__ == '': "
 
@@ -53,8 +56,9 @@ class Case:
     skip_code: CodeType | None = None
     #: What an `expect(...)` states, by checker name or `others`, in the order written.
     stated: dict[str, Claim] | None = None
-    #: Where the `expect(...)` call sits: first line, byte column, last line, end column.
-    span: tuple[int, int, int, int] | None = None
+    #: Where the assertion, its expression and its `expect(...)` call sit: for each, the
+    #: first line, byte column, last line and end byte column.
+    spans: tuple[Span, Span, Span] | None = None
 
     @property
     def id(self) -> str:
@@ -291,26 +295,40 @@ def _guarded(source: str, cases: Sequence[Case]) -> str:
     return ''.join(lines)
 
 
+def _asserts_mismatch(checker: str, claim: Claim) -> bool:
+    """Tell whether an expected error is `checker` not inferring the type another checker does."""
+    codes = {CHECKERS[checker].mismatch_code} if checker in CHECKERS else _MISMATCH_CODES
+    return claim.error and claim.code in codes
+
+
 def _expected_for(source: str, cases: Sequence[Case], checker: str | None) -> str:
-    """Return `source` with each `expect(...)` replaced by the type `checker` is held to."""
+    """Return `source` with each `expect(...)` case as `checker` reads it."""
     raw = source.encode('utf-8')
     starts = [0]
     for line in raw.splitlines(keepends=True):
         starts.append(starts[-1] + len(line))
+
+    def replaced(span: tuple[int, int, int, int], text: str) -> tuple[int, int, str]:
+        """Return an edit putting `text` over `span`, padded to keep every later line's number."""
+        first, start, last, end = span
+        return starts[first - 1] + start, starts[last - 1] + end, text + '\n' * (last - first)
+
     edits = []
     for case in cases:
-        if case.span is None or case.stated is None:
+        if case.spans is None or case.stated is None:
             continue
-        first, start, last, end = case.span
+        call, expression, expected = case.spans
         claim = case.claim_for(checker or '')
+        if claim is not None and claim.error and not _asserts_mismatch(checker or '', claim):
+            # Only the expression, so the one error the checker can report is its own.
+            edits.append(replaced((*call[:2], *expression[:2]), '('))
+            edits.append(replaced((*expression[2:], *call[2:]), ')'))
+            continue
         # A checker with no type of its own still has to read one where the call stood.
         sources = [claim.source if claim is not None else None]
         sources += [other.source for other in case.stated.values()]
         text = next((source for source in sources if source is not None), 'object')
-        # Padded with the newlines the call spanned, so every later line keeps its number.
-        edits.append(
-            (starts[first - 1] + start, starts[last - 1] + end, text + '\n' * (last - first))
-        )
+        edits.append(replaced(expected, text))
     for begin, stop, text in sorted(edits, reverse=True):
         raw = raw[:begin] + text.encode('utf-8') + raw[stop:]
     return raw.decode('utf-8')
@@ -350,9 +368,12 @@ def _error(node: ast.expr, path: Path, lineno: int) -> Claim | None:
     return Claim(text=text, error=True, code=code, reason=texts.get('reason'))
 
 
-def _expectations(
-    node: ast.expr, path: Path, lineno: int
-) -> tuple[dict[str, Claim], tuple[int, int, int, int]] | None:
+def _span(node: ast.expr) -> Span:
+    """Return where `node` sits in its file."""
+    return node.lineno, node.col_offset, node.end_lineno or node.lineno, node.end_col_offset or 0
+
+
+def _expectations(node: ast.expr, path: Path, lineno: int) -> tuple[dict[str, Claim], Span] | None:
     """Read an `expect(checker=..., others=...)` call, or return `None` if `node` is not one."""
     if not (
         isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == EXPECT
@@ -384,8 +405,9 @@ def _expectations(
             text=text, source=repr(text) if quoted else text, quoted=quoted
         )
 
-    named = [claim.text for name, claim in stated.items() if name != OTHERS]
-    same_as_others = OTHERS in stated and stated[OTHERS].text in named
+    types = {name: claim.text for name, claim in stated.items() if not claim.error}
+    named = [text for name, text in types.items() if name != OTHERS]
+    same_as_others = types.get(OTHERS) in named
     all_alike = OTHERS not in stated and len(named) > 1 and len(set(named)) == 1
     if same_as_others or all_alike:
         msg = (
@@ -393,8 +415,13 @@ def _expectations(
             f'only where it differs, and write the type alone where none does.'
         )
         raise CaseError(msg)
-    span = (node.lineno, node.col_offset, node.end_lineno or node.lineno, node.end_col_offset or 0)
-    return stated, span
+    if not types and any(_asserts_mismatch(name, claim) for name, claim in stated.items()):
+        msg = (
+            f'{where}: `{EXPECT}` expects a checker to report that it infers another type, '
+            f'but states no type. State the type another checker infers.'
+        )
+        raise CaseError(msg)
+    return stated, _span(node)
 
 
 def _case_call(node: ast.AST) -> ast.Call | None:
@@ -497,12 +524,13 @@ def _parse_case_file(path: Path) -> CaseFile:
             msg = f'{path.name}:{node.lineno}: `{ASSERTION}` takes an expression and a type.'
             raise CaseError(msg)
         stated = None
-        span = None
+        spans = None
         expectations = _expectations(call.args[1], path, node.lineno)
         if expectations is None:
             expected, quoted = _expected_type(call.args[1], path, node.lineno)
         else:
-            stated, span = expectations
+            stated, expected_span = expectations
+            spans = (_span(call), _span(call.args[0]), expected_span)
             expected = ', '.join(f'{name}: {claim.text}' for name, claim in stated.items())
             quoted = False
         module = ast.Module(body=[node], type_ignores=[])
@@ -527,7 +555,7 @@ def _parse_case_file(path: Path) -> CaseFile:
                     'eval',
                 ),
                 stated=stated,
-                span=span,
+                spans=spans,
             )
         )
 
@@ -548,14 +576,23 @@ def _expected_type(node: ast.expr, path: Path, lineno: int) -> tuple[str, bool]:
     Both spellings normalise to the same text, so a case reads the same in a test id
     whichever way it was written.
     """
-    if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
-        return ast.unparse(node), False
-    try:
-        tree = ast.parse(node.value, mode='eval')
-    except SyntaxError:
-        msg = f'{path.name}:{lineno}: the quoted type {node.value!r} is not a type expression.'
-        raise CaseError(msg) from None
-    return ast.unparse(tree.body), True
+    quoted = isinstance(node, ast.Constant) and isinstance(node.value, str)
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        text = node.value
+        try:
+            node = ast.parse(text, mode='eval').body
+        except SyntaxError:
+            msg = f'{path.name}:{lineno}: the quoted type {text!r} is not a type expression.'
+            raise CaseError(msg) from None
+    called = node.func if isinstance(node, ast.Call) else None
+    if isinstance(called, ast.Name) and called.id in {EXPECT, ERROR}:
+        msg = (
+            f'{path.name}:{lineno}: `{called.id}(...)` is not a type. `{EXPECT}` is '
+            f'written unquoted as the second argument of `{ASSERTION}`, and `{ERROR}` as '
+            f'what `{EXPECT}` states for a checker.'
+        )
+        raise CaseError(msg)
+    return ast.unparse(node), quoted
 
 
 def collect_cases(directory: Path) -> list[CaseFile]:

@@ -461,6 +461,25 @@ class TestPyreflyReadsACopy:
         path, found = self.check(checker_root, extra_args=['--config', str(other)])
         assert [error.code for error in found[path.resolve()]] == ['assert-type']
 
+    def test_a_configuration_above_the_root_is_found(self, checker_root):
+        root = checker_root / 'project'
+        root.mkdir()
+        (root / 'pyproject.toml').write_text('[tool.other]\n', encoding='utf-8')
+        path, found = self.check(root)
+        assert [error.code for error in found[path.resolve()]] == ['assert-type']
+
+    def test_an_import_relative_to_the_package_resolves_in_the_copy(self, checker_root):
+        directory = checker_root / 'cases'
+        directory.mkdir()
+        (directory / 'helper.py').write_text('NUMBER: int = 1\n', encoding='utf-8')
+        path = directory / 'sample.py'
+        source = 'from .helper import NUMBER\n' + CLEAN.replace('len([1])', 'NUMBER')
+        path.write_text(source, encoding='utf-8')
+        found = PyreflyChecker().run(
+            'cases', root=checker_root, cache_dir=None, sources={path: source}
+        )
+        assert found == {}
+
     def test_a_project_without_configuration_is_still_refused(self, checker_root):
         (checker_root / 'pyrefly.toml').unlink()
         (checker_root / 'pyproject.toml').write_text('[tool.other]\n', encoding='utf-8')
@@ -479,3 +498,26 @@ class TestPyreflyReadsACopy:
 def test_a_diagnostic_carries_the_checkers_error_code(package, checker, code):
     (error,) = package(WRONG, checker)['sample.py']
     assert error.code == code
+
+
+WRONG_OVER_LINES = """\
+from type_assert import assert_types
+
+assert_types(
+    len([1]),
+    str,
+)
+"""
+
+
+@pytest.mark.parametrize('name', ['mypy', 'pyrefly', 'pyright', 'ty'])
+def test_an_error_on_a_case_over_several_lines_is_read(package, name):
+    errors = package(WRONG_OVER_LINES, get_checker(name))['sample.py']
+    assert errors
+    assert all(3 <= error.line <= 6 for error in errors)
+
+
+def test_mypy_reports_its_error_codes_when_the_project_hides_them(package, checker_root):
+    (checker_root / 'mypy.ini').write_text('[mypy]\nhide_error_codes = True\n', encoding='utf-8')
+    (error,) = package(WRONG, MypyChecker())['sample.py']
+    assert error.code == 'assert-type'

@@ -4,23 +4,23 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
 import tomllib
 from typing import TYPE_CHECKING
 
 from ._base import Checker
 from ._base import CheckerError
 from ._base import Diagnostic
+from ._base import mirrored
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from collections.abc import Sequence
 
-# `ERROR path:line:col-col: message`, the shape of `--output-format min-text`.
-_DIAGNOSTIC = re.compile(r'^ERROR (?P<path>.+?):(?P<line>\d+):\d+(?:-\d+)?: (?P<msg>.*)$')
+# `ERROR path:line:col-col: message`, the shape of `--output-format min-text`. A span over
+# several lines ends `-line:col`.
+_DIAGNOSTIC = re.compile(r'^ERROR (?P<path>.+?):(?P<line>\d+):\d+(?:-(?:\d+:)?\d+)?: (?P<msg>.*)$')
 
 # The error kind pyrefly ends a message with.
 _CODE = re.compile(r'\[(?P<code>[\w-]+)\]$')
@@ -34,6 +34,7 @@ class PyreflyChecker(Checker):
 
     name = 'pyrefly'
     distribution = 'pyrefly'
+    mismatch_code = 'assert-type'
     checks_unreachable = True
 
     def run(
@@ -57,11 +58,7 @@ class PyreflyChecker(Checker):
         target = Path(root) / Path(*package.split('.'))
         if not sources:
             return self._run(target, root=root, extra_args=extra_args, checked=target)
-        with tempfile.TemporaryDirectory(prefix='type_assert-pyrefly-') as directory:
-            mirror = Path(directory).resolve() / target.name
-            shutil.copytree(target, mirror, ignore=shutil.ignore_patterns('__pycache__'))
-            for path, text in sources.items():
-                (mirror / path.relative_to(target)).write_text(text, encoding='utf-8')
+        with mirrored(target, sources, name=self.name) as mirror:
             return self._run(target, root=root, extra_args=extra_args, checked=mirror)
 
     def _run(
@@ -82,7 +79,7 @@ class PyreflyChecker(Checker):
             '--python-interpreter-path',
             sys.executable,
             *extra_args,
-            *_config_args(root, extra_args, mirrored=checked != target),
+            *([] if checked == target else _mirror_args(root, extra_args, checked)),
             # Last, because the output is parsed and has to stay parsable.
             '--output-format',
             'min-text',
@@ -135,15 +132,19 @@ class PyreflyChecker(Checker):
         return diagnostics
 
 
-def _config_args(root: Path, extra_args: Sequence[str], *, mirrored: bool) -> list[str]:
-    """Return the arguments that give a copy outside the project the project's configuration."""
-    if not mirrored or any(arg.split('=', 1)[0] in {'--config', '-c'} for arg in extra_args):
-        return []
-    if (root / 'pyrefly.toml').is_file():
-        return ['--config', str(root / 'pyrefly.toml')]
-    pyproject = root / 'pyproject.toml'
-    if pyproject.is_file():
-        with pyproject.open('rb') as file:
-            if 'pyrefly' in tomllib.load(file).get('tool', {}):
-                return ['--config', str(pyproject)]
-    return []
+def _mirror_args(root: Path, extra_args: Sequence[str], mirror: Path) -> list[str]:
+    """Return the arguments that make a copy outside the project check as the project does."""
+    # Imports relative to the package resolve inside the copy.
+    args = ['--search-path', str(mirror.parent)]
+    if any(arg.split('=', 1)[0] in {'--config', '-c'} for arg in extra_args):
+        return args
+    # pyrefly looks for its configuration upward from the file, which the copy has left.
+    for directory in (root, *root.parents):
+        if (directory / 'pyrefly.toml').is_file():
+            return [*args, '--config', str(directory / 'pyrefly.toml')]
+        pyproject = directory / 'pyproject.toml'
+        if pyproject.is_file():
+            with pyproject.open('rb') as file:
+                if 'pyrefly' in tomllib.load(file).get('tool', {}):
+                    return [*args, '--config', str(pyproject)]
+    return args

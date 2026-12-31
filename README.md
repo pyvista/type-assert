@@ -193,6 +193,8 @@ Where the checkers infer different types for one expression, say what each infer
 with `expect`:
 
 ```python
+from typing import Literal
+
 from type_assert import assert_types, expect
 
 assert_types(max(1, 2), expect(mypy=int, ty='Literal[1, 2]'))
@@ -206,8 +208,9 @@ assert_types(max(1, 2), expect(ty='Literal[1, 2]', others=int))
   it infers something else.
 - A configured checker that the case neither names nor covers with `others` fails its
   static test.
-- A case that states the same type for checkers it tells apart is malformed. Write
-  the type alone where the checkers agree.
+- A case is malformed when every checker it names is given the same type, or when a
+  named checker repeats the type given to `others`. Write the type alone where the
+  checkers agree.
 
 Each static test is named after the claim it makes about its checker:
 
@@ -227,8 +230,8 @@ cases/basics.py::max(1, 2) -> Literal[1, 2] [static: ty]
 
 ### A checker that reports an error
 
-Where a checker reports an error instead of inferring a type that can be written, say
-so with `error`:
+Where a checker reports an error on the expression instead of inferring a type, say so
+with `error`:
 
 ```python
 from type_assert import assert_types, error, expect
@@ -237,14 +240,30 @@ assert_types(pick(values), expect(mypy=list[int], ty=error('no-matching-overload
 assert_types(pick(values), expect(mypy=list[int], ty=error(reason='ty issue 1234')))
 ```
 
-- The checker's static test is reported as `xfailed` while the checker reports an error
-  on the case, with the `reason` if one is given.
+- That checker is given the expression alone, so only an error about the expression
+  counts.
+- The checker's static test is reported as `xfailed` while it reports an error on the
+  case, with the `reason` if one is given.
 - The test fails once the checker reports no error, which is the signal to state the
   type it now infers.
 - `error('code')` also fails when none of the errors has that code. The code is the
   checker's own: a mypy error code, a ty or pyright rule, a pyrefly error kind.
-- `error()` accepts any error. Prefer a code, since a wrong type is also an error.
 - An expected error states nothing about the value, so it adds no runtime check.
+
+### A type that cannot be written
+
+Where a checker infers a type that cannot be written, name the code it reports for an
+asserted type that is not the inferred one:
+
+```python
+assert_types(pick(values), expect(mypy=list[int], ty=error('type-assertion-failure')))
+```
+
+- That checker is given the type stated for another checker, so the case says it does
+  not infer that type.
+- The codes are `assert-type` for mypy and pyrefly, `reportAssertTypeFailure` for
+  pyright and `type-assertion-failure` for ty.
+- The case has to state a type for at least one checker.
 
 ### Reading such a file outside the plugin
 
@@ -305,9 +324,9 @@ in a `skip_runtime` block is still skipped. mypy reads the guarded text through 
 and ty have no equivalent, so they read a copy of the cases directory made outside the project:
 imports relative to that directory resolve inside the copy, absolute ones resolve from
 the project as before, and settings scoped to the directory's path do not reach it.
-pyrefly checks unreachable code on its own and reads the files as they are, except a file
-with an `expect` case, which it reads from such a copy under the project's pyrefly
-configuration.
+pyrefly checks unreachable code on its own and reads the files as they are. Once a case
+file has an `expect` case, it reads every case file from such a copy, under the
+project's pyrefly configuration.
 
 ## Running the cases on their own
 

@@ -442,6 +442,34 @@ class TestPerCheckerExpectations:
         assert case.claim_for('ty').code is None
         assert case.claim_for('ty').reason == 'why'
 
+    @pytest.mark.parametrize(
+        'stated',
+        [
+            'expect(mypy=error(), ty=error())',
+            "expect(mypy=error('a'), ty=error('a'))",
+            "expect(mypy=error(reason='a'), others=error(reason='b'))",
+            "expect(mypy=int, ty=error('a'), pyrefly=error('a'))",
+        ],
+    )
+    def test_checkers_may_be_expected_to_report_the_same_error(self, write, stated):
+        case_file = write(f'assert_types(len([1]), {stated})\n', prelude=EXPECT_IMPORT)
+        assert case_file.error is None
+
+    @pytest.mark.parametrize(
+        'second',
+        [
+            "error('a')",
+            "'expect(mypy=int, ty=str)'",
+            'expect(mypy=expect(ty=int), ty=str)',
+            "expect(mypy=int, ty='error()')",
+        ],
+    )
+    def test_an_expectation_in_the_wrong_place_is_reported(self, write, second):
+        case_file = write(f'assert_types(len([1]), {second})\n', prelude=EXPECT_IMPORT)
+        assert case_file.error is not None
+        assert 'is not a type' in case_file.error
+        assert 'cases.py:4' in case_file.error
+
     def test_an_error_code_can_be_given_by_name(self, write):
         body = "assert_types(len([1]), expect(mypy=int, ty=error(code='a-rule')))\n"
         (case,) = write(body, prelude=EXPECT_IMPORT).cases
@@ -452,14 +480,61 @@ class TestPerCheckerExpectations:
         case_file = write(body, prelude=EXPECT_IMPORT)
         assert f'{GUARD}assert_types(max(1, 2), int)\n' in case_file.source_for('pyright')
         assert f"{GUARD}assert_types(max(1, 2), 'Literal[1, 2]')\n" in case_file.source_for('ty')
-        # A checker with no type of its own reads another's where the call stood.
-        assert f"{GUARD}assert_types(max(1, 2), 'Literal[1, 2]')\n" in case_file.source_for('mypy')
         assert case_file.per_checker
 
-    def test_a_case_every_checker_fails_still_reads_as_an_assertion(self, write):
-        case_file = write('assert_types(len([1]), expect(mypy=error()))\n', prelude=EXPECT_IMPORT)
-        assert f'{GUARD}assert_types(len([1]), object)\n' in case_file.source_for('mypy')
+    def test_a_checker_expected_to_report_an_error_reads_only_the_expression(self, write):
+        body = "assert_types(max(1, 2), expect(ty=error('some-rule'), mypy=error(), others=int))\n"
+        case_file = write(body, prelude=EXPECT_IMPORT)
+        assert f'{GUARD}(max(1, 2))\n' in case_file.source_for('ty')
+        assert f'{GUARD}(max(1, 2))\n' in case_file.source_for('mypy')
         case_file.run(case_file.cases[0])
+
+    def test_an_expression_read_alone_keeps_every_line_number(self, write):
+        body = (
+            'assert_types(\n'
+            "    'é' + str(1),  # a comment\n"
+            '    expect(\n'
+            '        mypy=str,\n'
+            '        ty=error(),\n'
+            '    ),\n'
+            ')\n'
+            'assert_types(len([1]), int)\n'
+        )
+        case_file = write(body, prelude=EXPECT_IMPORT)
+        seen = case_file.source_for('ty').splitlines()
+        assert len(seen) == len(case_file.path.read_text(encoding='utf-8').splitlines())
+        assert seen[3:5] == [f'{GUARD}(', "'é' + str(1))"]
+        assert seen[-1] == f'{GUARD}assert_types(len([1]), int)'
+        compile(case_file.source_for('ty'), 'cases.py', 'exec')
+
+    @pytest.mark.parametrize(
+        ('checker', 'code'),
+        [
+            ('mypy', 'assert-type'),
+            ('pyrefly', 'assert-type'),
+            ('pyright', 'reportAssertTypeFailure'),
+            ('ty', 'type-assertion-failure'),
+        ],
+    )
+    def test_a_checker_expected_to_infer_another_type_reads_that_type(self, write, checker, code):
+        other = 'ty' if checker == 'mypy' else 'mypy'
+        body = f'assert_types(max(1, 2), expect({other}=int, {checker}=error({code!r})))\n'
+        case_file = write(body, prelude=EXPECT_IMPORT)
+        assert f'{GUARD}assert_types(max(1, 2), int)\n' in case_file.source_for(checker)
+
+    def test_another_checkers_mismatch_code_is_an_error_about_the_expression(self, write):
+        body = "assert_types(max(1, 2), expect(mypy=int, ty=error('reportAssertTypeFailure')))\n"
+        case_file = write(body, prelude=EXPECT_IMPORT)
+        assert f'{GUARD}(max(1, 2))\n' in case_file.source_for('ty')
+
+    @pytest.mark.parametrize(
+        'stated',
+        ["expect(mypy=error('assert-type'))", "expect(ty=error(), others=error('assert-type'))"],
+    )
+    def test_inferring_another_type_needs_a_type_stated(self, write, stated):
+        case_file = write(f'assert_types(max(1, 2), {stated})\n', prelude=EXPECT_IMPORT)
+        assert case_file.error is not None
+        assert 'states no type' in case_file.error
 
     def test_a_file_without_such_a_case_reads_the_same_for_every_checker(self, write):
         case_file = write('assert_types(len([1]), int)\n')

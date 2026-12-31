@@ -13,6 +13,7 @@ from ._cases import Case as Case
 from ._cases import CaseError as CaseError
 from ._cases import CaseFile as CaseFile
 from ._cases import CaseSkipped as CaseSkipped
+from ._cases import Claim as Claim
 from ._cases import collect_case_file as collect_case_file
 from ._cases import collect_cases as collect_cases
 from ._checkers import CHECKERS as CHECKERS
