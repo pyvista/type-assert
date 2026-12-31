@@ -35,7 +35,12 @@ def _encode(diagnostics: dict[Path, list[Diagnostic]]) -> str:
     return json.dumps(
         {
             str(path): [
-                {'path': str(item.path), 'line': item.line, 'message': item.message}
+                {
+                    'path': str(item.path),
+                    'line': item.line,
+                    'message': item.message,
+                    'code': item.code,
+                }
                 for item in items
             ]
             for path, items in diagnostics.items()
@@ -50,7 +55,12 @@ def _decode(payload: str) -> dict[Path, list[Diagnostic]]:
         raise CheckerError(stored['error'])
     return {
         Path(path): [
-            Diagnostic(path=Path(item['path']), line=item['line'], message=item['message'])
+            Diagnostic(
+                path=Path(item['path']),
+                line=item['line'],
+                message=item['message'],
+                code=item.get('code'),
+            )
             for item in items
         ]
         for path, items in stored['diagnostics'].items()

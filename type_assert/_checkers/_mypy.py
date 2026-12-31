@@ -21,6 +21,9 @@ from ._base import Diagnostic
 # `path:line:col: severity: message`, with the column absent on whole-file diagnostics.
 _DIAGNOSTIC = re.compile(r'^(?P<path>.+?):(?P<line>\d+):(?:\d+:)? (?P<severity>\w+): (?P<msg>.*)$')
 
+# The error code mypy ends a message with.
+_CODE = re.compile(r'\[(?P<code>[\w-]+)\]$')
+
 # Runs `python -m mypy` with the arguments in the JSON file named by its first argument
 _BOOTSTRAP = """\
 import json, runpy, sys
@@ -35,6 +38,7 @@ class MypyChecker(Checker):
 
     name = 'mypy'
     distribution = 'mypy'
+    mismatch_code = 'assert-type'
 
     def run(
         self,
@@ -60,7 +64,13 @@ class MypyChecker(Checker):
         if cache_dir is not None:
             defaults.append(f'--cache-dir={cache_dir}')
         # These come after, because the output is parsed and has to stay parsable.
-        required = ['--no-color-output', '--no-error-summary', '--no-pretty', '--show-traceback']
+        required = [
+            '--no-color-output',
+            '--no-error-summary',
+            '--no-pretty',
+            '--show-error-codes',
+            '--show-traceback',
+        ]
         with tempfile.TemporaryDirectory(prefix='type_assert-mypy-') as shadows:
             for index, (path, text) in enumerate((sources or {}).items()):
                 shadow = Path(shadows) / f'{index}-{path.name}'
@@ -111,7 +121,13 @@ class MypyChecker(Checker):
             if match is None or match['severity'] != 'error':
                 continue
             path = (Path(root) / match['path']).resolve()
+            code = _CODE.search(match['msg'])
             diagnostics.setdefault(path, []).append(
-                Diagnostic(path=path, line=int(match['line']), message=match['msg'])
+                Diagnostic(
+                    path=path,
+                    line=int(match['line']),
+                    message=match['msg'],
+                    code=None if code is None else code['code'],
+                )
             )
         return diagnostics

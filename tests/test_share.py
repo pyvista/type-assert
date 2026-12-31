@@ -50,7 +50,9 @@ def worker(tmp_path):
     return _worker
 
 
-DIAGNOSTICS = {Path('/a/b.py'): [Diagnostic(path=Path('/a/b.py'), line=3, message='boom')]}
+DIAGNOSTICS = {
+    Path('/a/b.py'): [Diagnostic(path=Path('/a/b.py'), line=3, message='boom', code='some-code')]
+}
 
 
 def test_round_trips_diagnostics():

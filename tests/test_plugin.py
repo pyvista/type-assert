@@ -12,6 +12,7 @@ import json
 import pytest
 
 from tests.conftest import REPO_ROOT
+from tests.conftest import write_pyrefly_config
 
 CLEAN = """\
 from type_assert import assert_types
@@ -572,3 +573,292 @@ class TestToolTable:
         pytester = table_project("cases = 'cases'\n")
         result = pytester.runpytest('-p', 'no:type_assert', '--strict-config')
         assert result.ret == pytest.ExitCode.NO_TESTS_COLLECTED
+
+
+DISAGREE = """\
+from typing import Literal
+
+from type_assert import assert_types
+from type_assert import expect
+
+assert_types(max(1, 2), expect(ty='Literal[1, 2]', others=int))
+assert_types(
+    1 + 1,
+    expect(mypy=int, others='Literal[2]'),
+)
+assert_types(len([1]), int)
+"""
+
+ALL_CHECKERS = 'mypy pyrefly pyright ty'
+
+REFUSED = """\
+from type_assert import assert_types
+from type_assert import expect
+from type_assert import error
+
+
+def same(value: int) -> int:
+    return value
+
+
+"""
+
+
+class TestPerCheckerExpectations:
+    """One case can pin what each checker infers where the checkers disagree."""
+
+    @pytest.fixture
+    def disagreeing(self, project, pytester):
+        """Return a helper that lays out a project every checker can check."""
+        write_pyrefly_config(pytester.path)
+        return project
+
+    def test_each_checker_is_held_to_its_own_type(self, disagreeing):
+        result = disagreeing(DISAGREE, checkers=ALL_CHECKERS).runpytest('-v')
+        # The setup, and per case one runtime test and one static test per checker.
+        result.assert_outcomes(passed=1 + 3 * 5)
+        result.stdout.fnmatch_lines(
+            [
+                '*::max(1, 2) -> ty: Literal?1, 2?, others: int ?runtime? PASSED*',
+                '*::max(1, 2) -> int ?static: mypy? PASSED*',
+                '*::max(1, 2) -> Literal?1, 2? ?static: ty? PASSED*',
+                '*::1 + 1 -> Literal?2? ?static: pyrefly? PASSED*',
+                '*::1 + 1 -> Literal?2? ?static: pyright? PASSED*',
+            ]
+        )
+
+    @pytest.mark.parametrize('checker', ['mypy', 'pyrefly', 'pyright', 'ty'])
+    def test_a_shared_type_alone_does_not_hold_under_every_checker(self, disagreeing, checker):
+        source = DISAGREE.replace("expect(ty='Literal[1, 2]', others=int)", 'int')
+        source = source.replace("expect(mypy=int, others='Literal[2]')", 'int')
+        result = disagreeing(source, checkers=checker).runpytest()
+        failed = {'mypy': 0, 'pyrefly': 1, 'pyright': 1, 'ty': 2}[checker]
+        result.assert_outcomes(passed=7 - failed, failed=failed)
+
+    @pytest.mark.parametrize('checker', ['mypy', 'pyrefly', 'pyright', 'ty'])
+    def test_a_checker_that_stops_disagreeing_fails_its_case(self, disagreeing, checker):
+        source = DISAGREE.replace(
+            'len([1]), int', f"len([1]), expect({checker}='Literal[1]', others=int)"
+        )
+        result = disagreeing(source, checkers=ALL_CHECKERS).runpytest()
+        result.assert_outcomes(passed=15, failed=1)
+        result.stdout.fnmatch_lines([f'*len(?1?) -> Literal?1? ?static: {checker}?*'])
+        result.stdout.fnmatch_lines([f'{checker} reported 1 error(s):'])
+
+    @pytest.mark.parametrize(
+        ('checker', 'code'),
+        [
+            ('pyrefly', 'assert-type'),
+            ('pyright', 'reportAssertTypeFailure'),
+            ('ty', 'type-assertion-failure'),
+        ],
+    )
+    def test_a_checker_can_be_expected_to_infer_another_type(self, disagreeing, checker, code):
+        source = f"""\
+from type_assert import assert_types
+from type_assert import expect
+from type_assert import error
+
+assert_types(1 + 1, expect(mypy=int, {checker}=error({code!r})))
+"""
+        result = disagreeing(source, checkers=f'mypy {checker}').runpytest('-v')
+        result.assert_outcomes(passed=3, xfailed=1)
+        result.stdout.fnmatch_lines([f'*::1 + 1 -> error ({code}) ?static: {checker}? XFAIL*'])
+
+    @pytest.mark.parametrize(
+        ('checker', 'code'),
+        [
+            ('mypy', 'arg-type'),
+            ('pyrefly', 'bad-argument-type'),
+            ('pyright', 'reportArgumentType'),
+            ('ty', 'invalid-argument-type'),
+        ],
+    )
+    def test_a_checker_can_be_expected_to_refuse_the_expression(self, disagreeing, checker, code):
+        source = (
+            REFUSED
+            + f"""\
+assert_types(same('a'), expect({checker}=error({code!r}), others=error()))
+"""
+        )
+        result = disagreeing(source, checkers=ALL_CHECKERS).runpytest('-v')
+        result.assert_outcomes(passed=2, xfailed=4)
+        result.stdout.fnmatch_lines([f"*::same('a') -> error ({code}) ?static: {checker}? XFAIL*"])
+
+    @pytest.mark.parametrize('checker', ['mypy', 'pyrefly', 'pyright', 'ty'])
+    def test_an_error_without_that_code_is_only_about_the_expression(self, disagreeing, checker):
+        # Each checker infers `int` for `same(1)`, so asserting `str` would be an error.
+        source = (
+            REFUSED
+            + f"""\
+assert_types(same(1), expect({checker}=error(), others=str))
+"""
+        )
+        result = disagreeing(source, checkers=checker).runpytest()
+        result.assert_outcomes(passed=1, failed=2)
+        result.stdout.fnmatch_lines(
+            [f'{checker} was expected to report an error on this case, but reported none.*']
+        )
+
+    def test_mypy_can_be_expected_to_fail_a_case(self, disagreeing):
+        source = """\
+from type_assert import assert_types
+from type_assert import expect
+from type_assert import error
+
+assert_types(1 + 1, expect(ty=Literal[2], mypy=error('assert-type')))
+"""
+        result = disagreeing(
+            'from typing import Literal\n' + source, checkers='mypy ty'
+        ).runpytest()
+        result.assert_outcomes(passed=3, xfailed=1)
+
+    @pytest.mark.parametrize('checker', ['mypy', 'pyrefly', 'pyright', 'ty'])
+    def test_an_expected_failure_fails_once_the_checker_passes(self, disagreeing, checker):
+        source = f"""\
+from type_assert import assert_types
+from type_assert import expect
+from type_assert import error
+
+assert_types(len([1]), expect({checker}=error(), others=int))
+"""
+        result = disagreeing(source, checkers=ALL_CHECKERS).runpytest()
+        result.assert_outcomes(passed=5, failed=1)
+        result.stdout.fnmatch_lines(
+            [f'{checker} was expected to report an error on this case, but reported none.*']
+        )
+
+    def test_an_expected_failure_is_reported_with_its_reason(self, disagreeing):
+        source = (
+            REFUSED
+            + """\
+assert_types(1 + 1, expect(mypy=int, ty=error('type-assertion-failure', reason='kept')))
+assert_types(same('a'), expect(mypy=error('arg-type'), ty=error(reason='no code')))
+"""
+        )
+        result = disagreeing(source, checkers='mypy ty').runpytest('-rx')
+        result.assert_outcomes(passed=4, xfailed=3)
+        result.stdout.fnmatch_lines(
+            [
+                'XFAIL *1 + 1 -> * - ty reports ?type-assertion-failure?: kept',
+                "XFAIL *same('a') -> error ?static: ty? - ty reports an error: no code",
+            ]
+        )
+
+    def test_an_expected_failure_fails_on_a_different_error(self, disagreeing):
+        source = (
+            REFUSED
+            + """\
+assert_types(same('a'), expect(mypy=error('arg-type'), ty=error('no-matching-overload')))
+"""
+        )
+        result = disagreeing(source, checkers='mypy ty').runpytest()
+        result.assert_outcomes(passed=2, xfailed=1, failed=1)
+        result.stdout.fnmatch_lines(
+            [
+                "*same('a') -> error (no-matching-overload) ?static: ty?*",
+                'ty was expected to report ?no-matching-overload? on this case, but did not.',
+                '*invalid-argument-type*',
+            ]
+        )
+
+    def test_a_checker_the_case_does_not_speak_for_fails(self, disagreeing):
+        source = DISAGREE.replace(', others=int', ', mypy=int')
+        result = disagreeing(source, checkers='mypy pyright ty').runpytest()
+        result.assert_outcomes(passed=12, failed=1)
+        result.stdout.fnmatch_lines(
+            [
+                '*max(1, 2) -> unstated ?static: pyright?*',
+                'This case does not say what pyright infers.*',
+            ]
+        )
+
+    def test_a_value_that_breaks_one_stated_type_fails_the_runtime_half(self, disagreeing):
+        source = DISAGREE.replace("ty='Literal[1, 2]'", "ty='Literal[1, 3]'")
+        result = disagreeing(source, checkers='mypy').runpytest()
+        result.assert_outcomes(passed=6, failed=1)
+        result.stdout.fnmatch_lines(
+            ['The value does not have the type stated for ty: Literal?1, 3?']
+        )
+
+    def test_a_malformed_expectation_fails_the_setup_test(self, disagreeing):
+        source = DISAGREE.replace("ty='Literal[1, 2]'", "flake8='str'")
+        result = disagreeing(source).runpytest()
+        result.assert_outcomes(failed=1)
+        result.stdout.fnmatch_lines(['*unknown checker(s) flake8*'])
+
+    def test_the_views_are_shared_across_xdist_workers(self, disagreeing):
+        result = disagreeing(DISAGREE, checkers=ALL_CHECKERS).runpytest('-n', '2')
+        result.assert_outcomes(passed=16)
+
+
+SPLIT_BY_CHECKER = '''\
+from __future__ import annotations
+
+from typing import Any
+from typing import Generic
+from typing import Literal
+from typing import Never
+from typing import TypeVar
+from typing import overload
+
+from type_assert import assert_types
+from type_assert import expect
+from type_assert import error
+
+T = TypeVar('T')
+D = TypeVar('D')
+
+
+class Base:
+    """A base class."""
+
+
+class A(Base):
+    """One subclass."""
+
+
+class B(Base):
+    """Another subclass."""
+
+
+class Box(Generic[T]):
+    """A container that takes its item type from the items it is given."""
+
+    def __init__(self, items: list[T] | None = None) -> None:
+        """Keep the items."""
+        self.items = items
+
+
+@overload
+def get(default: None = None) -> str | None: ...
+@overload
+def get(default: D) -> str | D: ...
+def get(default: object = None) -> object:
+    """Return the default."""
+    return default
+
+
+# mypy widens a literal default, and ty keeps it
+assert_types(get(0), expect(mypy=str | int, ty=str | Literal[0]))
+# mypy joins items of two classes to their base, and ty keeps a union
+assert_types(Box([A(), B()]), expect(mypy=Box[Base], ty=Box[A | B]))
+# With no items, each checker leaves the item type open in its own way
+assert_types(Box([]), expect(mypy=Box[Never], ty=Box[Any]))
+assert_types(Box([]), expect(mypy=Box[Never], ty=error('type-assertion-failure')))
+'''
+
+
+def test_cases_split_by_checker_fold_into_one_case_each(project):
+    result = project(SPLIT_BY_CHECKER, checkers='mypy ty').runpytest('-v')
+    result.assert_outcomes(passed=1 + 4 * 3 - 1, xfailed=1)
+    result.stdout.fnmatch_lines(
+        [
+            '*::get(0) -> str | int ?static: mypy? PASSED*',
+            '*::get(0) -> str | Literal?0? ?static: ty? PASSED*',
+            '*::Box(?A(), B()?) -> Box?Base? ?static: mypy? PASSED*',
+            '*::Box(?A(), B()?) -> Box?A | B? ?static: ty? PASSED*',
+            '*::Box(??) -> Box?Any? ?static: ty? PASSED*',
+            '*::Box(??) -> error (type-assertion-failure) ?static: ty? XFAIL*',
+        ]
+    )

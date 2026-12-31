@@ -5,15 +5,14 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
 from typing import TYPE_CHECKING
 
 from ._base import Checker
 from ._base import CheckerError
 from ._base import Diagnostic
+from ._base import mirrored
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -33,6 +32,7 @@ class TyChecker(Checker):
 
     name = 'ty'
     distribution = 'ty'
+    mismatch_code = 'type-assertion-failure'
 
     def run(
         self,
@@ -57,12 +57,7 @@ class TyChecker(Checker):
         target = Path(root) / Path(*package.split('.'))
         if not sources:
             return self._run(target, root=root, extra_args=extra_args, checked=target)
-        with tempfile.TemporaryDirectory(prefix='type_assert-ty-') as directory:
-            # Resolved, because ty names a module by its real path.
-            mirror = Path(directory).resolve() / target.name
-            shutil.copytree(target, mirror, ignore=shutil.ignore_patterns('__pycache__'))
-            for path, text in sources.items():
-                (mirror / path.relative_to(target)).write_text(text, encoding='utf-8')
+        with mirrored(target, sources, name=self.name) as mirror:
             return self._run(target, root=root, extra_args=extra_args, checked=mirror)
 
     def _run(
@@ -134,6 +129,6 @@ class TyChecker(Checker):
             path = (target / reported.relative_to(checked.resolve())).resolve()
             message = f'{match["msg"]}  [{match["rule"]}]'
             diagnostics.setdefault(path, []).append(
-                Diagnostic(path=path, line=int(match['line']), message=message)
+                Diagnostic(path=path, line=int(match['line']), message=message, code=match['rule'])
             )
         return diagnostics

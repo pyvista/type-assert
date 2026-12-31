@@ -517,3 +517,14 @@ def test_a_long_repr_is_shortened_in_the_failure():
     (line,) = [line for line in str(failure.value).splitlines() if 'is str' in line]
     assert '...' in line
     assert len(line) < 200
+
+
+def test_an_expectation_is_checked_against_every_type_it_states():
+    from typing import Literal
+
+    from type_assert import error
+    from type_assert import expect
+
+    assert_types(1, expect(mypy=int, ty='Literal[1]', pyright=error('x'), others=int))
+    with pytest.raises(AssertionError, match='not assignable'):
+        assert_types(1, expect(mypy=int, ty=Literal[2]))

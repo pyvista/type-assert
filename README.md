@@ -174,8 +174,8 @@ cases/basics.py::sorted({'b', 'a'}) -> list[str] [static: pyright]
 ```
 
 The runtime test is not repeated, since the value does not depend on who checked it.
-Bear in mind that two checkers do not always infer the same type for the same
-expression, so a case that satisfies one may need rewording to satisfy both.
+Two checkers do not always infer the same type for the same expression. A case can say
+so, see [When checkers disagree](#when-checkers-disagree).
 
 Each checker reads the project's own configuration. Arguments for the cases alone go in
 `<checker>-args`:
@@ -186,6 +186,91 @@ mypy-args = ['--warn-unused-ignores']
 ```
 
 Adding a backend is a single module — see `type_assert/_checkers/`.
+
+## When checkers disagree
+
+Where the checkers infer different types for one expression, say what each infers
+with `expect`:
+
+```python
+from typing import Literal
+
+from type_assert import assert_types, expect
+
+assert_types(max(1, 2), expect(mypy=int, ty='Literal[1, 2]'))
+assert_types(max(1, 2), expect(ty='Literal[1, 2]', others=int))
+```
+
+- Each keyword names a checker and the type that checker infers, written as a type or
+  as a string.
+- `others` states the type for every configured checker the case does not name.
+- Each checker is held exactly to its own type, so the case fails for a checker once
+  it infers something else.
+- A configured checker that the case neither names nor covers with `others` fails its
+  static test.
+- A case is malformed when every checker it names is given the same type, or when a
+  named checker repeats the type given to `others`. Write the type alone where the
+  checkers agree.
+
+Each static test is named after the claim it makes about its checker:
+
+```text
+cases/basics.py::max(1, 2) -> mypy: int, ty: Literal[1, 2] [runtime]
+cases/basics.py::max(1, 2) -> int [static: mypy]
+cases/basics.py::max(1, 2) -> Literal[1, 2] [static: ty]
+```
+
+### The runtime half
+
+- The expression runs once.
+- The value is checked against every type the case states, since each is a claim
+  about the same value. A failure names the checker the type was stated for.
+- A quoted type that cannot be built at runtime is left to its checker. The runtime
+  half is skipped only when no stated type can be built.
+
+### A checker that reports an error
+
+Where a checker reports an error on the expression instead of inferring a type, say so
+with `error`:
+
+```python
+from type_assert import assert_types, error, expect
+
+assert_types(pick(values), expect(mypy=list[int], ty=error('no-matching-overload')))
+assert_types(pick(values), expect(mypy=list[int], ty=error(reason='ty issue 1234')))
+```
+
+- That checker is given the expression alone, so only an error about the expression
+  counts.
+- The checker's static test is reported as `xfailed` while it reports an error on the
+  case, with the `reason` if one is given.
+- The test fails once the checker reports no error, which is the signal to state the
+  type it now infers.
+- `error('code')` also fails when none of the errors has that code. The code is the
+  checker's own: a mypy error code, a ty or pyright rule, a pyrefly error kind.
+- An expected error states nothing about the value, so it adds no runtime check.
+
+### A type that cannot be written
+
+Where a checker infers a type that cannot be written, name the code it reports for an
+asserted type that is not the inferred one:
+
+```python
+assert_types(pick(values), expect(mypy=list[int], ty=error('type-assertion-failure')))
+```
+
+- That checker is given the type stated for another checker, so the case says it does
+  not infer that type.
+- The codes are `assert-type` for mypy and pyrefly, `reportAssertTypeFailure` for
+  pyright and `type-assertion-failure` for ty.
+- The case has to state a type for at least one checker.
+
+### Reading such a file outside the plugin
+
+A checker run directly on the case file, or an editor, sees the `expect(...)` call
+where a type belongs and reports it. The plugin gives each checker a copy of the file
+with its own type in place of the call. Names that only one checker knows, such as
+those of `ty_extensions`, have to resolve under every configured checker or be quoted.
 
 ## Skipping a case at runtime
 
@@ -239,7 +324,9 @@ in a `skip_runtime` block is still skipped. mypy reads the guarded text through 
 and ty have no equivalent, so they read a copy of the cases directory made outside the project:
 imports relative to that directory resolve inside the copy, absolute ones resolve from
 the project as before, and settings scoped to the directory's path do not reach it.
-pyrefly checks unreachable code on its own and reads the files as they are.
+pyrefly checks unreachable code on its own and reads the files as they are. Once a case
+file has an `expect` case, it reads every case file from such a copy, under the
+project's pyrefly configuration.
 
 ## Running the cases on their own
 

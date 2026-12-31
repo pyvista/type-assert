@@ -34,6 +34,7 @@ from ._share import run_once
 if TYPE_CHECKING:
     from ._cases import Case
     from ._cases import CaseFile
+    from ._checkers import Checker
     from ._checkers import Diagnostic
 
 CASES_INI = 'type_assert_cases'
@@ -208,15 +209,23 @@ def _diagnostics(config: pytest.Config, checker_name: str) -> dict[Path, list[Di
                 root=root,
                 cache_dir=root / '.mypy_cache' / f'type_assert-{checker_name}',
                 extra_args=checker_args(config, checker_name),
-                sources={
-                    case_file.path: case_file.checked_source
-                    for case_file in collect_cases(directory)
-                    if case_file.checked_source is not None
-                },
+                sources=_sources(directory, checker),
             )
 
         cache[checker_name] = run_once(config, checker_name, run)
     return cache[checker_name]
+
+
+def _sources(directory: Path, checker: Checker) -> dict[Path, str]:
+    """Return the text `checker` reads in place of each case file that needs one."""
+    sources = {}
+    for case_file in collect_cases(directory):
+        source = case_file.source_for(checker.name)
+        # A checker that needs no guard reads a file as it is, unless a case in it
+        # states what each checker infers.
+        if source is not None and (case_file.per_checker or not checker.checks_unreachable):
+            sources[case_file.path] = source
+    return sources
 
 
 def _report(case_file: CaseFile, checker_name: str, errors: list[Diagnostic]) -> str:
@@ -244,7 +253,7 @@ class CaseFileCollector(pytest.File):
             for checker_name in checkers:
                 yield StaticItem.from_parent(
                     self,
-                    name=f'{case.id} [static: {checker_name}]',
+                    name=f'{case.claim(checker_name)} [static: {checker_name}]',
                     case_file=case_file,
                     case=case,
                     checker_name=checker_name,
@@ -355,7 +364,29 @@ class StaticItem(_CaseItem):
         self.checker_name = checker_name
 
     def runtest(self) -> None:
-        """Assert the checker reports nothing on this case's lines."""
-        errors = self.errors_on(self.checker_name, self.case.lines)
-        if errors:
-            pytest.fail(_report(self.case_file, self.checker_name, errors), pytrace=False)
+        """Assert the checker reports nothing on this case, or the error the case expects."""
+        name = self.checker_name
+        case = self.case
+        errors = self.errors_on(name, case.lines)
+        claim = case.claim_for(name)
+        if case.stated is not None and claim is None:
+            msg = (
+                f'This case does not say what {name} infers. Name it in `expect(...)`, '
+                f'or give `others=` for every checker the case does not name.'
+            )
+            pytest.fail(msg, pytrace=False)
+        if claim is None or not claim.error:
+            if errors:
+                pytest.fail(_report(self.case_file, name, errors), pytrace=False)
+            return
+        if not errors:
+            msg = (
+                f'{name} was expected to report an error on this case, but reported none. '
+                f'State the type {name} infers in place of `error(...)`.'
+            )
+            pytest.fail(msg, pytrace=False)
+        if claim.code is not None and all(error.code != claim.code for error in errors):
+            msg = f'{name} was expected to report [{claim.code}] on this case, but did not.\n'
+            pytest.fail(msg + _report(self.case_file, name, errors), pytrace=False)
+        reported = f'{name} reports ' + ('an error' if claim.code is None else f'[{claim.code}]')
+        pytest.xfail(reported if claim.reason is None else f'{reported}: {claim.reason}')

@@ -13,6 +13,7 @@ from ._cases import Case as Case
 from ._cases import CaseError as CaseError
 from ._cases import CaseFile as CaseFile
 from ._cases import CaseSkipped as CaseSkipped
+from ._cases import Claim as Claim
 from ._cases import collect_case_file as collect_case_file
 from ._cases import collect_cases as collect_cases
 from ._checkers import CHECKERS as CHECKERS
@@ -20,6 +21,8 @@ from ._checkers import Checker as Checker
 from ._checkers import CheckerError as CheckerError
 from ._checkers import Diagnostic as Diagnostic
 from ._checkers import get_checker as get_checker
+from ._expect import error as error
+from ._expect import expect as expect
 from ._skip import skip_runtime as skip_runtime
 
 try:
