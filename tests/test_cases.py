@@ -514,6 +514,7 @@ class TestPerCheckerExpectations:
             ('pyrefly', 'assert-type'),
             ('pyright', 'reportAssertTypeFailure'),
             ('ty', 'type-assertion-failure'),
+            ('ty', 'assert-type-unspellable-subtype'),
         ],
     )
     def test_a_checker_expected_to_infer_another_type_reads_that_type(self, write, checker, code):

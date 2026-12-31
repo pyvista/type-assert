@@ -54,8 +54,8 @@ class Checker:
     name: str
     #: Distribution to install to get it, when it is missing.
     distribution: str
-    #: The code of the error it reports when an asserted type is not the inferred one.
-    mismatch_code: str
+    #: The codes of the errors it reports when an asserted type is not the inferred one.
+    mismatch_codes: tuple[str, ...]
     #: Whether it checks a case after one that never returns, so needs no guard.
     checks_unreachable = False
 

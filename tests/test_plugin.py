@@ -862,3 +862,40 @@ def test_cases_split_by_checker_fold_into_one_case_each(project):
             '*::Box(??) -> error (type-assertion-failure) ?static: ty? XFAIL*',
         ]
     )
+
+
+NARROWED = """\
+from typing import TypeIs
+
+from type_assert import assert_types
+from type_assert import error
+from type_assert import expect
+
+
+class A: ...
+
+
+class B: ...
+
+
+def is_b(value: object) -> TypeIs[B]:
+    return isinstance(value, B)
+
+
+VALUE: A = A()
+
+"""
+
+
+def test_ty_can_be_expected_to_infer_a_subtype_it_cannot_spell(project):
+    source = (
+        NARROWED
+        + """\
+assert_types(is_b(VALUE), expect(mypy=bool, ty=error('assert-type-unspellable-subtype')))
+"""
+    )
+    result = project(source, checkers='mypy ty').runpytest('-v')
+    result.assert_outcomes(passed=3, xfailed=1)
+    result.stdout.fnmatch_lines(
+        ['*-> error (assert-type-unspellable-subtype) ?static: ty? XFAIL*']
+    )

@@ -38,7 +38,7 @@ class MypyChecker(Checker):
 
     name = 'mypy'
     distribution = 'mypy'
-    mismatch_code = 'assert-type'
+    mismatch_codes = ('assert-type',)
 
     def run(
         self,

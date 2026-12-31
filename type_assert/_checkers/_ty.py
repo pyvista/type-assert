@@ -32,7 +32,7 @@ class TyChecker(Checker):
 
     name = 'ty'
     distribution = 'ty'
-    mismatch_code = 'type-assertion-failure'
+    mismatch_codes = ('type-assertion-failure', 'assert-type-unspellable-subtype')
 
     def run(
         self,
