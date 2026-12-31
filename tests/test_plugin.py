@@ -708,3 +708,75 @@ assert_types(1 + 1, expect(int, ty=rejects('no-matching-overload')))
     def test_the_views_are_shared_across_xdist_workers(self, disagreeing):
         result = disagreeing(DISAGREE, checkers=ALL_CHECKERS).runpytest('-n', '2')
         result.assert_outcomes(passed=16)
+
+
+SPLIT_BY_CHECKER = '''\
+from __future__ import annotations
+
+from typing import Any
+from typing import Generic
+from typing import Literal
+from typing import Never
+from typing import TypeVar
+from typing import overload
+
+from type_assert import assert_types
+from type_assert import expect
+from type_assert import rejects
+
+T = TypeVar('T')
+D = TypeVar('D')
+
+
+class Base:
+    """A base class."""
+
+
+class A(Base):
+    """One subclass."""
+
+
+class B(Base):
+    """Another subclass."""
+
+
+class Box(Generic[T]):
+    """A container that takes its item type from the items it is given."""
+
+    def __init__(self, items: list[T] | None = None) -> None:
+        """Keep the items."""
+        self.items = items
+
+
+@overload
+def get(default: None = None) -> str | None: ...
+@overload
+def get(default: D) -> str | D: ...
+def get(default: object = None) -> object:
+    """Return the default."""
+    return default
+
+
+# mypy widens a literal default, and ty keeps it
+assert_types(get(0), expect(str | int, ty=str | Literal[0]))
+# mypy joins items of two classes to their base, and ty keeps a union
+assert_types(Box([A(), B()]), expect(Box[Base], ty=Box[A | B]))
+# With no items, each checker leaves the item type open in its own way
+assert_types(Box([]), expect(Box[Never], ty=Box[Any]))
+assert_types(Box([]), expect(Box[Never], ty=rejects('type-assertion-failure')))
+'''
+
+
+def test_cases_split_by_checker_fold_into_one_case_each(project):
+    result = project(SPLIT_BY_CHECKER, checkers='mypy ty').runpytest('-v')
+    result.assert_outcomes(passed=1 + 4 * 3)
+    result.stdout.fnmatch_lines(
+        [
+            '*::get(0) -> str | int ?static: mypy? PASSED*',
+            '*::get(0) -> str | Literal?0? ?static: ty? PASSED*',
+            '*::Box(?A(), B()?) -> Box?Base? ?static: mypy? PASSED*',
+            '*::Box(?A(), B()?) -> Box?A | B? ?static: ty? PASSED*',
+            '*::Box(??) -> Box?Any? ?static: ty? PASSED*',
+            '*::Box(??) -> rejected (type-assertion-failure) ?static: ty? PASSED*',
+        ]
+    )
