@@ -400,7 +400,7 @@ class TestNeverCases:
         assert case.expression_code is not None
 
 
-EXPECT_IMPORT = IMPORT + 'from type_assert import expect\nfrom type_assert import rejects\n'
+EXPECT_IMPORT = IMPORT + 'from type_assert import expect\nfrom type_assert import xfail\n'
 
 
 class TestPerCheckerExpectations:
@@ -420,18 +420,29 @@ class TestPerCheckerExpectations:
         assert case.claim_for('pyright') is None
         assert case.claim('pyright') == 'max(1, 2) -> unstated'
 
-    def test_a_case_records_which_checker_rejects_it(self, write):
-        body = (
-            "assert_types(len([1]), expect(ty=rejects('some-rule'), mypy=rejects(), others=int))\n"
-        )
+    def test_a_case_records_which_checker_fails_it(self, write):
+        body = "assert_types(len([1]), expect(ty=xfail('some-rule'), mypy=xfail(), others=int))\n"
         (case,) = write(body, prelude=EXPECT_IMPORT).cases
-        assert case.claim('ty') == 'len([1]) -> rejected (some-rule)'
-        assert case.claim('mypy') == 'len([1]) -> rejected'
+        assert case.claim('ty') == 'len([1]) -> xfail (some-rule)'
+        assert case.claim('mypy') == 'len([1]) -> xfail'
         assert case.claim_for('ty').code == 'some-rule'
-        assert case.claim_for('mypy').rejected
+        assert case.claim_for('mypy').xfail
+
+    def test_an_expected_failure_records_its_reason(self, write):
+        body = "assert_types(len([1]), expect(mypy=int, ty=xfail('a-rule', reason='why')))\n"
+        (case,) = write(body, prelude=EXPECT_IMPORT).cases
+        assert case.claim_for('ty').code == 'a-rule'
+        assert case.claim_for('ty').reason == 'why'
+        (case,) = write(
+            "assert_types(len([1]), expect(mypy=int, ty=xfail(reason='why')))\n",
+            'b.py',
+            prelude=EXPECT_IMPORT,
+        ).cases
+        assert case.claim_for('ty').code is None
+        assert case.claim_for('ty').reason == 'why'
 
     def test_each_checker_reads_the_type_it_is_held_to(self, write):
-        body = "assert_types(max(1, 2), expect(ty='Literal[1, 2]', mypy=rejects(), others=int))\n"
+        body = "assert_types(max(1, 2), expect(ty='Literal[1, 2]', mypy=xfail(), others=int))\n"
         case_file = write(body, prelude=EXPECT_IMPORT)
         assert f'{GUARD}assert_types(max(1, 2), int)\n' in case_file.source_for('pyright')
         assert f"{GUARD}assert_types(max(1, 2), 'Literal[1, 2]')\n" in case_file.source_for('ty')
@@ -439,10 +450,8 @@ class TestPerCheckerExpectations:
         assert f"{GUARD}assert_types(max(1, 2), 'Literal[1, 2]')\n" in case_file.source_for('mypy')
         assert case_file.per_checker
 
-    def test_a_case_every_checker_rejects_still_reads_as_an_assertion(self, write):
-        case_file = write(
-            'assert_types(len([1]), expect(mypy=rejects()))\n', prelude=EXPECT_IMPORT
-        )
+    def test_a_case_every_checker_fails_still_reads_as_an_assertion(self, write):
+        case_file = write('assert_types(len([1]), expect(mypy=xfail()))\n', prelude=EXPECT_IMPORT)
         assert f'{GUARD}assert_types(len([1]), object)\n' in case_file.source_for('mypy')
         case_file.run(case_file.cases[0])
 
@@ -487,8 +496,8 @@ class TestPerCheckerExpectations:
         with pytest.raises(AssertionError, match='type stated for mypy, ty: str'):
             case_file.run(case_file.cases[0])
 
-    def test_a_rejection_states_nothing_about_the_value(self, write):
-        body = 'assert_types(len([1]), expect(mypy=int, ty=rejects()))\n'
+    def test_an_expected_failure_states_nothing_about_the_value(self, write):
+        body = 'assert_types(len([1]), expect(mypy=int, ty=xfail()))\n'
         case_file = write(body, prelude=EXPECT_IMPORT)
         case_file.run(case_file.cases[0])
 
@@ -499,7 +508,7 @@ class TestPerCheckerExpectations:
         assert "assert_types(len([1]), 'Missing[int]')" in case_file.source_for('ty')
 
     def test_a_case_with_no_type_the_runtime_can_build_is_skipped(self, write):
-        body = "assert_types(len([1]), expect(mypy='Missing', ty=rejects()))\n"
+        body = "assert_types(len([1]), expect(mypy='Missing', ty=xfail()))\n"
         case_file = write(body, prelude=EXPECT_IMPORT)
         with pytest.raises(CaseSkipped, match='none of the expected types'):
             case_file.run(case_file.cases[0])
@@ -546,10 +555,11 @@ class TestPerCheckerExpectations:
             ("expect(mypy=int, flake8='str')", 'unknown checker'),
             ("expect(ty='int', others=int)", 'only where it differs'),
             ("expect(mypy=int, ty='int')", 'only where it differs'),
-            ("expect(mypy=int, ty=rejects('a', 'b'))", 'at most one error code'),
-            ('expect(mypy=int, ty=rejects(code))', 'at most one error code'),
-            ('expect(mypy=int, ty=rejects(1))', 'at most one error code'),
-            ("expect(mypy=int, ty=rejects(code='a'))", 'at most one error code'),
+            ("expect(mypy=int, ty=xfail('a', 'b'))", 'at most one error code and a `reason`'),
+            ('expect(mypy=int, ty=xfail(code))', 'at most one error code and a `reason`'),
+            ('expect(mypy=int, ty=xfail(1))', 'at most one error code and a `reason`'),
+            ("expect(mypy=int, ty=xfail(code='a'))", 'at most one error code and a `reason`'),
+            ("expect(mypy=int, ty=xfail('a', reason=1))", 'at most one error code and a `reason`'),
         ],
     )
     def test_a_malformed_expectation_is_reported(self, write, second, message):

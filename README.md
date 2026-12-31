@@ -225,26 +225,26 @@ cases/basics.py::max(1, 2) -> Literal[1, 2] [static: ty]
 - A quoted type that cannot be built at runtime is left to its checker. The runtime
   half is skipped only when no stated type can be built.
 
-### A checker that rejects the case
+### A checker that fails the case
 
-Where a checker reports an error instead of inferring a type that can be written, say
-so with `rejects`:
+Where a checker reports an error instead of inferring a type that can be written, mark
+it with `xfail`:
 
 ```python
-from type_assert import assert_types, expect, rejects
+from type_assert import assert_types, expect, xfail
 
-assert_types(pick(values), expect(mypy=list[int], ty=rejects('no-matching-overload')))
-assert_types(pick(values), expect(mypy=list[int], ty=rejects()))
+assert_types(pick(values), expect(mypy=list[int], ty=xfail('no-matching-overload')))
+assert_types(pick(values), expect(mypy=list[int], ty=xfail(reason='ty issue 1234')))
 ```
 
-- `rejects('code')` passes only when the checker reports an error with that code on the
-  case. The code is the checker's own: a mypy error code, a ty or pyright rule, a
-  pyrefly error kind.
-- `rejects()` passes for any error on the case. Prefer a code, since a wrong type is
-  also an error.
-- The case fails for that checker once it reports no error, which is the signal to
-  state the type it now infers.
-- A rejection states nothing about the value, so it adds no runtime check.
+- The checker's static test is reported as `xfailed` while the checker reports an error
+  on the case, with the `reason` if one is given.
+- The test fails once the checker reports no error, which is the signal to state the
+  type it now infers.
+- `xfail('code')` also fails when none of the errors has that code. The code is the
+  checker's own: a mypy error code, a ty or pyright rule, a pyrefly error kind.
+- `xfail()` accepts any error. Prefer a code, since a wrong type is also an error.
+- An expected failure states nothing about the value, so it adds no runtime check.
 
 ### Reading such a file outside the plugin
 

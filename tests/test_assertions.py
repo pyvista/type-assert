@@ -359,7 +359,7 @@ class TestArrays:
 
 
 @pytest.mark.parametrize(('value', 'expected'), REJECTED)
-def test_rejects(value, expected):
+def test_xfail(value, expected):
     with pytest.raises(AssertionError, match='not assignable'):
         assert_types(value, expected)
 
@@ -523,8 +523,8 @@ def test_an_expectation_is_checked_against_every_type_it_states():
     from typing import Literal
 
     from type_assert import expect
-    from type_assert import rejects
+    from type_assert import xfail
 
-    assert_types(1, expect(mypy=int, ty='Literal[1]', pyright=rejects('x'), others=int))
+    assert_types(1, expect(mypy=int, ty='Literal[1]', pyright=xfail('x'), others=int))
     with pytest.raises(AssertionError, match='not assignable'):
         assert_types(1, expect(mypy=int, ty=Literal[2]))

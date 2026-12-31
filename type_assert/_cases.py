@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 ASSERTION = 'assert_types'
 SKIP_BLOCK = 'skip_runtime'
 EXPECT = 'expect'
-REJECTS = 'rejects'
+XFAIL = 'xfail'
 #: The `expect` keyword that speaks for every checker the case does not name.
 OTHERS = 'others'
 #: Prefixed to each case when a checker reads the file. See `_guarded`.
@@ -77,17 +77,19 @@ class Case:
 
 @dataclass(frozen=True)
 class Claim:
-    """What a case states about a checker: the type it infers, or that it rejects the case."""
+    """What a case states about a checker: the type it infers, or that it fails the case."""
 
     #: The claim as a test id shows it.
     text: str
-    #: The type as the checker is given it, `None` for a rejection.
+    #: The type as the checker is given it, `None` for an expected failure.
     source: str | None = None
     #: Whether the type was written as a string.
     quoted: bool = False
-    rejected: bool = False
-    #: The error code a rejection names, `None` for any error.
+    xfail: bool = False
+    #: The error code an expected failure names, `None` for any error.
     code: str | None = None
+    #: Why the checker is expected to fail the case, when the case says.
+    reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -195,7 +197,7 @@ def run_stated(namespace: dict[str, Any], case: Case) -> None:
     # One check per distinct type, speaking for every checker it is stated for.
     names: dict[tuple[str, bool], list[str]] = {}
     for name, claim in case.stated.items():
-        if not claim.rejected:
+        if not claim.xfail:
             names.setdefault((claim.text, claim.quoted), []).append(name)
     built: list[tuple[str, str, Any]] = []
     unbuildable = []
@@ -314,21 +316,28 @@ def _expected_for(source: str, cases: Sequence[Case], checker: str | None) -> st
     return raw.decode('utf-8')
 
 
-def _rejection(node: ast.expr, path: Path, lineno: int) -> tuple[bool, str | None]:
-    """Tell whether `node` is a `rejects(...)` call, and return the error code it names."""
+def _xfail(node: ast.expr, path: Path, lineno: int) -> Claim | None:
+    """Read an `xfail(...)` call, or return `None` if `node` is not one."""
     if not (
-        isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == REJECTS
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == XFAIL
     ):
-        return False, None
-    codes = [
+        return None
+    given = [*node.args, *(keyword.value for keyword in node.keywords)]
+    texts = [
         arg.value
-        for arg in node.args
+        for arg in given
         if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value
     ]
-    if node.keywords or len(node.args) > 1 or len(codes) != len(node.args):
-        msg = f'{path.name}:{lineno}: `{REJECTS}` takes at most one error code, as a string.'
+    keywords = [keyword.arg for keyword in node.keywords]
+    if len(node.args) > 1 or keywords not in ([], ['reason']) or len(texts) != len(given):
+        msg = (
+            f'{path.name}:{lineno}: `{XFAIL}` takes at most one error code and a `reason`, '
+            f'each as a string.'
+        )
         raise CaseError(msg)
-    return True, codes[0] if codes else None
+    code = texts[0] if node.args else None
+    text = XFAIL + ('' if code is None else f' ({code})')
+    return Claim(text=text, xfail=True, code=code, reason=texts[-1] if keywords else None)
 
 
 def _expectations(
@@ -356,10 +365,9 @@ def _expectations(
     stated: dict[str, Claim] = {}
     for keyword in node.keywords:
         assert keyword.arg is not None
-        is_rejection, code = _rejection(keyword.value, path, lineno)
-        if is_rejection:
-            text = 'rejected' + ('' if code is None else f' ({code})')
-            stated[keyword.arg] = Claim(text=text, rejected=True, code=code)
+        expected_failure = _xfail(keyword.value, path, lineno)
+        if expected_failure is not None:
+            stated[keyword.arg] = expected_failure
             continue
         text, quoted = _expected_type(keyword.value, path, lineno)
         stated[keyword.arg] = Claim(

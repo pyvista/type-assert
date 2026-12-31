@@ -644,60 +644,78 @@ class TestPerCheckerExpectations:
             ('ty', 'type-assertion-failure'),
         ],
     )
-    def test_a_checker_can_be_expected_to_reject_a_case(self, disagreeing, checker, code):
+    def test_a_checker_can_be_expected_to_fail_a_case(self, disagreeing, checker, code):
         source = f"""\
 from type_assert import assert_types
 from type_assert import expect
-from type_assert import rejects
+from type_assert import xfail
 
-assert_types(1 + 1, expect(mypy=int, {checker}=rejects({code!r})))
-assert_types(1 + 2, expect({checker}=rejects(), others=int))
+assert_types(1 + 1, expect(mypy=int, {checker}=xfail({code!r})))
+assert_types(1 + 2, expect({checker}=xfail(), others=int))
 """
         result = disagreeing(source, checkers=f'mypy {checker}').runpytest('-v')
-        result.assert_outcomes(passed=7)
-        result.stdout.fnmatch_lines([f'*::1 + 1 -> rejected ({code}) ?static: {checker}? PASSED*'])
+        result.assert_outcomes(passed=5, xfailed=2)
+        result.stdout.fnmatch_lines([f'*::1 + 1 -> xfail ({code}) ?static: {checker}? XFAIL*'])
 
-    def test_mypy_can_be_expected_to_reject_a_case(self, disagreeing):
+    def test_mypy_can_be_expected_to_fail_a_case(self, disagreeing):
         source = """\
 from type_assert import assert_types
 from type_assert import expect
-from type_assert import rejects
+from type_assert import xfail
 
-assert_types(1 + 1, expect(ty=Literal[2], mypy=rejects('assert-type')))
+assert_types(1 + 1, expect(ty=Literal[2], mypy=xfail('assert-type')))
 """
         result = disagreeing(
             'from typing import Literal\n' + source, checkers='mypy ty'
         ).runpytest()
-        result.assert_outcomes(passed=4)
+        result.assert_outcomes(passed=3, xfailed=1)
 
     @pytest.mark.parametrize('checker', ['mypy', 'pyrefly', 'pyright', 'ty'])
-    def test_an_expected_rejection_fails_once_the_checker_passes(self, disagreeing, checker):
+    def test_an_expected_failure_fails_once_the_checker_passes(self, disagreeing, checker):
         source = f"""\
 from type_assert import assert_types
 from type_assert import expect
-from type_assert import rejects
+from type_assert import xfail
 
-assert_types(len([1]), expect({checker}=rejects(), others=int))
+assert_types(len([1]), expect({checker}=xfail(), others=int))
 """
         result = disagreeing(source, checkers=ALL_CHECKERS).runpytest()
         result.assert_outcomes(passed=5, failed=1)
         result.stdout.fnmatch_lines(
-            [f'{checker} was expected to reject this case, but it reported no error.*']
+            [f'{checker} was expected to fail this case, but it reported no error.*']
         )
 
-    def test_an_expected_rejection_fails_on_a_different_error(self, disagreeing):
+    def test_an_expected_failure_is_reported_with_its_reason(self, disagreeing):
         source = """\
 from type_assert import assert_types
 from type_assert import expect
-from type_assert import rejects
+from type_assert import xfail
 
-assert_types(1 + 1, expect(mypy=int, ty=rejects('no-matching-overload')))
+assert_types(1 + 1, expect(mypy=int, ty=xfail('type-assertion-failure', reason='ty keeps it')))
+assert_types(1 + 2, expect(mypy=int, ty=xfail(reason='no code')))
+"""
+        result = disagreeing(source, checkers='mypy ty').runpytest('-rx')
+        result.assert_outcomes(passed=5, xfailed=2)
+        result.stdout.fnmatch_lines(
+            [
+                'XFAIL *1 + 1 -> * - ty reports ?type-assertion-failure?: ty keeps it',
+                'XFAIL *1 + 2 -> xfail ?static: ty? - ty reports an error: no code',
+            ]
+        )
+
+    def test_an_expected_failure_fails_on_a_different_error(self, disagreeing):
+        source = """\
+from type_assert import assert_types
+from type_assert import expect
+from type_assert import xfail
+
+assert_types(1 + 1, expect(mypy=int, ty=xfail('no-matching-overload')))
 """
         result = disagreeing(source, checkers='mypy ty').runpytest()
         result.assert_outcomes(passed=3, failed=1)
         result.stdout.fnmatch_lines(
             [
-                '*1 + 1 -> rejected (no-matching-overload) ?static: ty?*',
+                '*1 + 1 -> xfail (no-matching-overload) ?static: ty?*',
                 'ty was expected to report ?no-matching-overload? on this case, but did not.',
                 '*type-assertion-failure*',
             ]
@@ -745,7 +763,7 @@ from typing import overload
 
 from type_assert import assert_types
 from type_assert import expect
-from type_assert import rejects
+from type_assert import xfail
 
 T = TypeVar('T')
 D = TypeVar('D')
@@ -786,13 +804,13 @@ assert_types(get(0), expect(mypy=str | int, ty=str | Literal[0]))
 assert_types(Box([A(), B()]), expect(mypy=Box[Base], ty=Box[A | B]))
 # With no items, each checker leaves the item type open in its own way
 assert_types(Box([]), expect(mypy=Box[Never], ty=Box[Any]))
-assert_types(Box([]), expect(mypy=Box[Never], ty=rejects('type-assertion-failure')))
+assert_types(Box([]), expect(mypy=Box[Never], ty=xfail('type-assertion-failure')))
 '''
 
 
 def test_cases_split_by_checker_fold_into_one_case_each(project):
     result = project(SPLIT_BY_CHECKER, checkers='mypy ty').runpytest('-v')
-    result.assert_outcomes(passed=1 + 4 * 3)
+    result.assert_outcomes(passed=1 + 4 * 3 - 1, xfailed=1)
     result.stdout.fnmatch_lines(
         [
             '*::get(0) -> str | int ?static: mypy? PASSED*',
@@ -800,6 +818,6 @@ def test_cases_split_by_checker_fold_into_one_case_each(project):
             '*::Box(?A(), B()?) -> Box?Base? ?static: mypy? PASSED*',
             '*::Box(?A(), B()?) -> Box?A | B? ?static: ty? PASSED*',
             '*::Box(??) -> Box?Any? ?static: ty? PASSED*',
-            '*::Box(??) -> rejected (type-assertion-failure) ?static: ty? PASSED*',
+            '*::Box(??) -> xfail (type-assertion-failure) ?static: ty? XFAIL*',
         ]
     )
