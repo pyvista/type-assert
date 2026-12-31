@@ -189,29 +189,41 @@ Adding a backend is a single module — see `type_assert/_checkers/`.
 
 ## When checkers disagree
 
-Where one checker infers a different type from the rest, wrap the expected type in
-`expect` and name that checker:
+Where the checkers infer different types for one expression, say what each infers
+with `expect`:
 
 ```python
 from type_assert import assert_types, expect
 
-assert_types(max(1, 2), expect(int, ty='Literal[1, 2]'))
+assert_types(max(1, 2), expect(mypy=int, ty='Literal[1, 2]'))
+assert_types(max(1, 2), expect(ty='Literal[1, 2]', others=int))
 ```
 
-- The first argument is the shared type. Every checker not named is held to it.
-- Each keyword names a checker and the type that checker infers instead, written as
-  a type or as a string.
-- Each checker is held exactly to its own type, so the case fails for a named checker
-  once it stops disagreeing.
-- The value is checked once, against the shared type.
+- Each keyword names a checker and the type that checker infers, written as a type or
+  as a string.
+- `others` states the type for every configured checker the case does not name.
+- Each checker is held exactly to its own type, so the case fails for a checker once
+  it infers something else.
+- A configured checker that the case neither names nor covers with `others` fails its
+  static test.
+- A case that states the same type for checkers it tells apart is malformed. Write
+  the type alone where the checkers agree.
 
 Each static test is named after the claim it makes about its checker:
 
 ```text
-cases/basics.py::max(1, 2) -> int [runtime]
+cases/basics.py::max(1, 2) -> mypy: int, ty: Literal[1, 2] [runtime]
 cases/basics.py::max(1, 2) -> int [static: mypy]
 cases/basics.py::max(1, 2) -> Literal[1, 2] [static: ty]
 ```
+
+### The runtime half
+
+- The expression runs once.
+- The value is checked against every type the case states, since each is a claim
+  about the same value. A failure names the checker the type was stated for.
+- A quoted type that cannot be built at runtime is left to its checker. The runtime
+  half is skipped only when no stated type can be built.
 
 ### A checker that rejects the case
 
@@ -221,8 +233,8 @@ so with `rejects`:
 ```python
 from type_assert import assert_types, expect, rejects
 
-assert_types(pick(values), expect(list[int], ty=rejects('no-matching-overload')))
-assert_types(pick(values), expect(list[int], ty=rejects()))
+assert_types(pick(values), expect(mypy=list[int], ty=rejects('no-matching-overload')))
+assert_types(pick(values), expect(mypy=list[int], ty=rejects()))
 ```
 
 - `rejects('code')` passes only when the checker reports an error with that code on the
@@ -231,7 +243,8 @@ assert_types(pick(values), expect(list[int], ty=rejects()))
 - `rejects()` passes for any error on the case. Prefer a code, since a wrong type is
   also an error.
 - The case fails for that checker once it reports no error, which is the signal to
-  remove the `rejects`.
+  state the type it now infers.
+- A rejection states nothing about the value, so it adds no runtime check.
 
 ### Reading such a file outside the plugin
 

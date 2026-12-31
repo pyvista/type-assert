@@ -581,10 +581,10 @@ from typing import Literal
 from type_assert import assert_types
 from type_assert import expect
 
-assert_types(max(1, 2), expect(int, ty='Literal[1, 2]'))
+assert_types(max(1, 2), expect(ty='Literal[1, 2]', others=int))
 assert_types(
     1 + 1,
-    expect(int, pyright='Literal[2]', ty='Literal[2]'),
+    expect(mypy=int, pyrefly=int, pyright='Literal[2]', ty='Literal[2]'),
 )
 assert_types(len([1]), int)
 """
@@ -607,7 +607,7 @@ class TestPerCheckerExpectations:
         result.assert_outcomes(passed=1 + 3 * 5)
         result.stdout.fnmatch_lines(
             [
-                '*::max(1, 2) -> int ?runtime? PASSED*',
+                '*::max(1, 2) -> ty: Literal?1, 2?, others: int ?runtime? PASSED*',
                 '*::max(1, 2) -> int ?static: mypy? PASSED*',
                 '*::max(1, 2) -> Literal?1, 2? ?static: ty? PASSED*',
                 '*::1 + 1 -> int ?static: pyrefly? PASSED*',
@@ -617,8 +617,10 @@ class TestPerCheckerExpectations:
 
     @pytest.mark.parametrize('checker', ['mypy', 'pyrefly', 'pyright', 'ty'])
     def test_a_shared_type_alone_does_not_hold_under_every_checker(self, disagreeing, checker):
-        source = DISAGREE.replace("expect(int, ty='Literal[1, 2]')", 'int')
-        source = source.replace("expect(int, pyright='Literal[2]', ty='Literal[2]')", 'int')
+        source = DISAGREE.replace("expect(ty='Literal[1, 2]', others=int)", 'int')
+        source = source.replace(
+            "expect(mypy=int, pyrefly=int, pyright='Literal[2]', ty='Literal[2]')", 'int'
+        )
         result = disagreeing(source, checkers=checker).runpytest()
         # pyrefly accepts `int` for the sum of two literals, as mypy does.
         failed = {'mypy': 0, 'pyrefly': 0, 'pyright': 1, 'ty': 2}[checker]
@@ -626,10 +628,12 @@ class TestPerCheckerExpectations:
 
     @pytest.mark.parametrize('checker', ['mypy', 'pyrefly', 'pyright', 'ty'])
     def test_a_checker_that_stops_disagreeing_fails_its_case(self, disagreeing, checker):
-        source = DISAGREE.replace('len([1]), int', f"len([1]), expect(int, {checker}='bool')")
+        source = DISAGREE.replace(
+            'len([1]), int', f"len([1]), expect({checker}='Literal[1]', others=int)"
+        )
         result = disagreeing(source, checkers=ALL_CHECKERS).runpytest()
         result.assert_outcomes(passed=15, failed=1)
-        result.stdout.fnmatch_lines([f'*len(?1?) -> bool ?static: {checker}?*'])
+        result.stdout.fnmatch_lines([f'*len(?1?) -> Literal?1? ?static: {checker}?*'])
         result.stdout.fnmatch_lines([f'{checker} reported 1 error(s):'])
 
     @pytest.mark.parametrize(
@@ -646,8 +650,8 @@ from type_assert import assert_types
 from type_assert import expect
 from type_assert import rejects
 
-assert_types(1 + 1, expect(int, {checker}=rejects({code!r})))
-assert_types(1 + 2, expect(int, {checker}=rejects()))
+assert_types(1 + 1, expect(mypy=int, {checker}=rejects({code!r})))
+assert_types(1 + 2, expect({checker}=rejects(), others=int))
 """
         result = disagreeing(source, checkers=f'mypy {checker}').runpytest('-v')
         result.assert_outcomes(passed=7)
@@ -659,7 +663,7 @@ from type_assert import assert_types
 from type_assert import expect
 from type_assert import rejects
 
-assert_types(1 + 1, expect(Literal[2], mypy=rejects('assert-type')))
+assert_types(1 + 1, expect(ty=Literal[2], mypy=rejects('assert-type')))
 """
         result = disagreeing(
             'from typing import Literal\n' + source, checkers='mypy ty'
@@ -673,7 +677,7 @@ from type_assert import assert_types
 from type_assert import expect
 from type_assert import rejects
 
-assert_types(len([1]), expect(int, {checker}=rejects()))
+assert_types(len([1]), expect({checker}=rejects(), others=int))
 """
         result = disagreeing(source, checkers=ALL_CHECKERS).runpytest()
         result.assert_outcomes(passed=5, failed=1)
@@ -687,7 +691,7 @@ from type_assert import assert_types
 from type_assert import expect
 from type_assert import rejects
 
-assert_types(1 + 1, expect(int, ty=rejects('no-matching-overload')))
+assert_types(1 + 1, expect(mypy=int, ty=rejects('no-matching-overload')))
 """
         result = disagreeing(source, checkers='mypy ty').runpytest()
         result.assert_outcomes(passed=3, failed=1)
@@ -697,6 +701,25 @@ assert_types(1 + 1, expect(int, ty=rejects('no-matching-overload')))
                 'ty was expected to report ?no-matching-overload? on this case, but did not.',
                 '*type-assertion-failure*',
             ]
+        )
+
+    def test_a_checker_the_case_does_not_speak_for_fails(self, disagreeing):
+        source = DISAGREE.replace(', others=int', ', mypy=int')
+        result = disagreeing(source, checkers='mypy pyright ty').runpytest()
+        result.assert_outcomes(passed=12, failed=1)
+        result.stdout.fnmatch_lines(
+            [
+                '*max(1, 2) -> unstated ?static: pyright?*',
+                'This case does not say what pyright infers.*',
+            ]
+        )
+
+    def test_a_value_that_breaks_one_stated_type_fails_the_runtime_half(self, disagreeing):
+        source = DISAGREE.replace("ty='Literal[1, 2]'", "ty='Literal[1, 3]'")
+        result = disagreeing(source, checkers='mypy').runpytest()
+        result.assert_outcomes(passed=6, failed=1)
+        result.stdout.fnmatch_lines(
+            ['The value does not have the type stated for ty: Literal?1, 3?']
         )
 
     def test_a_malformed_expectation_fails_the_setup_test(self, disagreeing):
@@ -758,12 +781,12 @@ def get(default: object = None) -> object:
 
 
 # mypy widens a literal default, and ty keeps it
-assert_types(get(0), expect(str | int, ty=str | Literal[0]))
+assert_types(get(0), expect(mypy=str | int, ty=str | Literal[0]))
 # mypy joins items of two classes to their base, and ty keeps a union
-assert_types(Box([A(), B()]), expect(Box[Base], ty=Box[A | B]))
+assert_types(Box([A(), B()]), expect(mypy=Box[Base], ty=Box[A | B]))
 # With no items, each checker leaves the item type open in its own way
-assert_types(Box([]), expect(Box[Never], ty=Box[Any]))
-assert_types(Box([]), expect(Box[Never], ty=rejects('type-assertion-failure')))
+assert_types(Box([]), expect(mypy=Box[Never], ty=Box[Any]))
+assert_types(Box([]), expect(mypy=Box[Never], ty=rejects('type-assertion-failure')))
 '''
 
 

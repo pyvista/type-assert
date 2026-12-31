@@ -14,9 +14,17 @@ class rejects:  # noqa: N801
 
 
 class expect:  # noqa: N801
-    """Give a case a shared expected type, and what each named checker does instead."""
+    """Say what each checker infers for a case, by name, with `others` for the rest."""
 
-    def __init__(self, shared: Any, /, **checkers: Any) -> None:
-        """Record the shared type and the per-checker types or rejections."""
-        self.shared = shared
+    def __init__(self, **checkers: Any) -> None:
+        """Record the type or rejection stated for each checker."""
         self.checkers = checkers
+
+    @property
+    def types(self) -> list[Any]:
+        """Return each distinct type stated, leaving out the rejections."""
+        types: list[Any] = []
+        for stated in self.checkers.values():
+            if not isinstance(stated, rejects) and stated not in types:
+                types.append(stated)
+        return types

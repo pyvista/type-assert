@@ -406,30 +406,45 @@ EXPECT_IMPORT = IMPORT + 'from type_assert import expect\nfrom type_assert impor
 class TestPerCheckerExpectations:
     """A case can say what each checker infers where the checkers disagree."""
 
-    def test_a_case_records_what_each_named_checker_infers(self, write):
-        body = "assert_types(max(1, 2), expect(int, ty='Literal[1, 2]', pyright=bool))\n"
+    def test_a_case_records_what_each_checker_infers(self, write):
+        body = "assert_types(max(1, 2), expect(mypy=int, ty='Literal[1, 2]', others=bool))\n"
         (case,) = write(body, prelude=EXPECT_IMPORT).cases
-        assert case.expected == 'int'
-        assert case.inferred == {'ty': 'Literal[1, 2]', 'pyright': 'bool'}
-        assert case.id == 'max(1, 2) -> int'
+        assert case.id == 'max(1, 2) -> mypy: int, ty: Literal[1, 2], others: bool'
         assert case.claim('mypy') == 'max(1, 2) -> int'
         assert case.claim('ty') == 'max(1, 2) -> Literal[1, 2]'
+        assert case.claim('pyright') == 'max(1, 2) -> bool'
+
+    def test_a_checker_the_case_leaves_out_has_no_claim(self, write):
+        body = "assert_types(max(1, 2), expect(mypy=int, ty='Literal[1, 2]'))\n"
+        (case,) = write(body, prelude=EXPECT_IMPORT).cases
+        assert case.claim_for('pyright') is None
+        assert case.claim('pyright') == 'max(1, 2) -> unstated'
 
     def test_a_case_records_which_checker_rejects_it(self, write):
-        body = "assert_types(len([1]), expect(int, ty=rejects('some-rule'), mypy=rejects()))\n"
+        body = (
+            "assert_types(len([1]), expect(ty=rejects('some-rule'), mypy=rejects(), others=int))\n"
+        )
         (case,) = write(body, prelude=EXPECT_IMPORT).cases
-        assert case.rejected == {'ty': 'some-rule', 'mypy': None}
         assert case.claim('ty') == 'len([1]) -> rejected (some-rule)'
         assert case.claim('mypy') == 'len([1]) -> rejected'
+        assert case.claim_for('ty').code == 'some-rule'
+        assert case.claim_for('mypy').rejected
 
     def test_each_checker_reads_the_type_it_is_held_to(self, write):
-        body = "assert_types(max(1, 2), expect(int, ty='Literal[1, 2]', mypy=rejects()))\n"
+        body = "assert_types(max(1, 2), expect(ty='Literal[1, 2]', mypy=rejects(), others=int))\n"
         case_file = write(body, prelude=EXPECT_IMPORT)
         assert f'{GUARD}assert_types(max(1, 2), int)\n' in case_file.source_for('pyright')
         assert f"{GUARD}assert_types(max(1, 2), 'Literal[1, 2]')\n" in case_file.source_for('ty')
-        assert f'{GUARD}assert_types(max(1, 2), int)\n' in case_file.source_for('mypy')
-        assert case_file.checked_source == case_file.source_for('pyright')
+        # A checker with no type of its own reads another's where the call stood.
+        assert f"{GUARD}assert_types(max(1, 2), 'Literal[1, 2]')\n" in case_file.source_for('mypy')
         assert case_file.per_checker
+
+    def test_a_case_every_checker_rejects_still_reads_as_an_assertion(self, write):
+        case_file = write(
+            'assert_types(len([1]), expect(mypy=rejects()))\n', prelude=EXPECT_IMPORT
+        )
+        assert f'{GUARD}assert_types(len([1]), object)\n' in case_file.source_for('mypy')
+        case_file.run(case_file.cases[0])
 
     def test_a_file_without_such_a_case_reads_the_same_for_every_checker(self, write):
         case_file = write('assert_types(len([1]), int)\n')
@@ -441,7 +456,7 @@ class TestPerCheckerExpectations:
             'assert_types(\n'
             "    'é' + str(1),\n"
             '    expect(\n'
-            '        str,\n'
+            '        mypy=str,\n'
             "        ty='Literal[1]',\n"
             '    ),\n'
             ')\n'
@@ -456,36 +471,85 @@ class TestPerCheckerExpectations:
             assert seen[5] == f'    {expected}'
             assert seen[4] == "    'é' + str(1),"
 
-    def test_the_value_is_checked_against_the_shared_type(self, write):
-        good = write("assert_types(len([1]), expect(int, ty='str'))\n", prelude=EXPECT_IMPORT)
+    def test_the_value_is_checked_against_every_stated_type(self, write):
+        prelude = EXPECT_IMPORT + 'from typing import Literal\n'
+        good = write('assert_types(len([1]), expect(mypy=int, ty=Literal[1]))\n', prelude=prelude)
         good.run(good.cases[0])
         bad = write(
-            "assert_types(len([1]), expect(str, ty='int'))\n", 'b.py', prelude=EXPECT_IMPORT
+            'assert_types(len([1]), expect(mypy=int, ty=Literal[2]))\n', 'b.py', prelude=prelude
         )
-        with pytest.raises(AssertionError, match='not assignable'):
+        with pytest.raises(AssertionError, match=r'type stated for ty: Literal\[2\]'):
             bad.run(bad.cases[0])
 
-    def test_a_quoted_shared_type_is_still_quoted_for_the_checker(self, write):
-        body = "assert_types(len([1]), expect('int', ty='Literal[1]'))\n"
+    def test_a_type_stated_for_several_checkers_is_named_for_each(self, write):
+        body = 'assert_types(len([1]), expect(mypy=str, ty=str, pyright=int))\n'
         case_file = write(body, prelude=EXPECT_IMPORT)
-        (case,) = case_file.cases
-        assert case.quoted
-        assert case.expected == 'int'
-        assert "assert_types(len([1]), 'int')" in case_file.source_for('mypy')
+        with pytest.raises(AssertionError, match='type stated for mypy, ty: str'):
+            case_file.run(case_file.cases[0])
+
+    def test_a_rejection_states_nothing_about_the_value(self, write):
+        body = 'assert_types(len([1]), expect(mypy=int, ty=rejects()))\n'
+        case_file = write(body, prelude=EXPECT_IMPORT)
+        case_file.run(case_file.cases[0])
+
+    def test_a_quoted_type_that_cannot_be_built_is_left_to_its_checker(self, write):
+        body = "assert_types(len([1]), expect(mypy=int, ty='Missing[int]'))\n"
+        case_file = write(body, prelude=EXPECT_IMPORT)
+        case_file.run(case_file.cases[0])
+        assert "assert_types(len([1]), 'Missing[int]')" in case_file.source_for('ty')
+
+    def test_a_case_with_no_type_the_runtime_can_build_is_skipped(self, write):
+        body = "assert_types(len([1]), expect(mypy='Missing', ty=rejects()))\n"
+        case_file = write(body, prelude=EXPECT_IMPORT)
+        with pytest.raises(CaseSkipped, match='none of the expected types'):
+            case_file.run(case_file.cases[0])
+
+    def test_an_unquoted_type_that_cannot_be_built_is_an_error(self, write):
+        body = 'assert_types(len([1]), expect(mypy=int, ty=Missing))\n'
+        case_file = write(body, prelude=EXPECT_IMPORT)
+        with pytest.raises(NameError):
+            case_file.run(case_file.cases[0])
+
+    def test_a_case_can_state_that_the_expression_never_returns(self, write):
+        prelude = EXPECT_IMPORT + 'from typing import Never, NoReturn\n'
+        body = 'assert_types(int("x"), expect(mypy=Never, ty=NoReturn))\n'
+        case_file = write(body, prelude=prelude)
+        case_file.run(case_file.cases[0])
+        returns = write(
+            'assert_types(int("1"), expect(mypy=Never, ty=NoReturn))\n', 'b.py', prelude=prelude
+        )
+        with pytest.raises(AssertionError, match='expected never to return'):
+            returns.run(returns.cases[0])
+        mixed = write(
+            'assert_types(int("x"), expect(mypy=Never, ty=int))\n', 'c.py', prelude=prelude
+        )
+        with pytest.raises(ValueError, match='invalid literal'):
+            mixed.run(mixed.cases[0])
+
+    def test_a_skip_block_skips_such_a_case(self, write):
+        body = (
+            "with skip_runtime(reason='not here'):\n"
+            '    assert_types(len([1]), expect(mypy=int, ty=str))\n'
+        )
+        prelude = EXPECT_IMPORT + 'from type_assert import skip_runtime\n'
+        case_file = write(body, prelude=prelude)
+        with pytest.raises(CaseSkipped, match='not here'):
+            case_file.run(case_file.cases[0])
 
     @pytest.mark.parametrize(
         ('second', 'message'),
         [
-            ('expect(int)', 'at least one checker'),
-            ("expect(ty='int')", 'takes the shared type'),
-            ("expect(int, str, ty='int')", 'takes the shared type'),
-            ("expect(int, **{'ty': 'str'})", 'takes the shared type'),
-            ("expect(int, flake8='str')", 'unknown checker'),
-            ("expect(int, ty='int')", 'only where it differs'),
-            ("expect(int, ty=rejects('a', 'b'))", 'at most one error code'),
-            ('expect(int, ty=rejects(code))', 'at most one error code'),
-            ('expect(int, ty=rejects(1))', 'at most one error code'),
-            ("expect(int, ty=rejects(code='a'))", 'at most one error code'),
+            ('expect()', 'takes each checker by name'),
+            ('expect(others=int)', 'takes each checker by name'),
+            ("expect(int, ty='str')", 'takes each checker by name'),
+            ("expect(**{'ty': 'str'})", 'takes each checker by name'),
+            ("expect(mypy=int, flake8='str')", 'unknown checker'),
+            ("expect(ty='int', others=int)", 'only where it differs'),
+            ("expect(mypy=int, ty='int')", 'only where it differs'),
+            ("expect(mypy=int, ty=rejects('a', 'b'))", 'at most one error code'),
+            ('expect(mypy=int, ty=rejects(code))', 'at most one error code'),
+            ('expect(mypy=int, ty=rejects(1))', 'at most one error code'),
+            ("expect(mypy=int, ty=rejects(code='a'))", 'at most one error code'),
         ],
     )
     def test_a_malformed_expectation_is_reported(self, write, second, message):

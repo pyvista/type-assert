@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
-from dataclasses import field
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Never
@@ -21,6 +20,8 @@ ASSERTION = 'assert_types'
 SKIP_BLOCK = 'skip_runtime'
 EXPECT = 'expect'
 REJECTS = 'rejects'
+#: The `expect` keyword that speaks for every checker the case does not name.
+OTHERS = 'others'
 #: Prefixed to each case when a checker reads the file. See `_guarded`.
 GUARD = "if __name__ == '': "
 
@@ -50,34 +51,43 @@ class Case:
     quoted: bool = False
     #: The `skip_runtime(...)` call of the `with` block holding this case, if any.
     skip_code: CodeType | None = None
-    #: The type each checker named in an `expect(...)` infers instead of the shared one.
-    inferred: dict[str, str] = field(default_factory=dict)
-    #: The error code each checker named with `rejects(...)` reports, `None` for any error.
-    rejected: dict[str, str | None] = field(default_factory=dict)
-    #: Where the `expect(...)` call sits, and the text each checker reads in its place.
-    views: ExpectedViews | None = None
+    #: What an `expect(...)` states, by checker name or `others`, in the order written.
+    stated: dict[str, Claim] | None = None
+    #: Where the `expect(...)` call sits: first line, byte column, last line, end column.
+    span: tuple[int, int, int, int] | None = None
 
     @property
     def id(self) -> str:
         """Return the test id, which reads as the claim the case makes."""
         return f'{self.expression} -> {self.expected}'
 
+    def claim_for(self, checker: str) -> Claim | None:
+        """Return what an `expect(...)` states about `checker`, by name or through `others`."""
+        if self.stated is None:
+            return None
+        return self.stated.get(checker, self.stated.get(OTHERS))
+
     def claim(self, checker: str) -> str:
-        """Return the claim the case makes about one checker."""
-        if checker in self.rejected:
-            code = self.rejected[checker]
-            return f'{self.expression} -> rejected' + ('' if code is None else f' ({code})')
-        return f'{self.expression} -> {self.inferred.get(checker, self.expected)}'
+        """Return the claim the case makes about one checker, as a test id shows it."""
+        if self.stated is None:
+            return self.id
+        claim = self.claim_for(checker)
+        return f'{self.expression} -> {"unstated" if claim is None else claim.text}'
 
 
 @dataclass(frozen=True)
-class ExpectedViews:
-    """The span of an `expect(...)` call, and what stands there for each checker."""
+class Claim:
+    """What a case states about a checker: the type it infers, or that it rejects the case."""
 
-    #: First line, byte column, last line and end byte column, as `ast` counts them.
-    span: tuple[int, int, int, int]
-    shared: str
-    by_checker: dict[str, str]
+    #: The claim as a test id shows it.
+    text: str
+    #: The type as the checker is given it, `None` for a rejection.
+    source: str | None = None
+    #: Whether the type was written as a string.
+    quoted: bool = False
+    rejected: bool = False
+    #: The error code a rejection names, `None` for any error.
+    code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -97,7 +107,7 @@ class CaseFile:
     @property
     def per_checker(self) -> bool:
         """Tell whether any case states its own expectation for some checker."""
-        return any(case.views is not None for case in self.cases)
+        return any(case.stated is not None for case in self.cases)
 
     def source_for(self, checker: str) -> str | None:
         """Return the file as `checker` reads it, or `None` for a file that did not parse."""
@@ -131,6 +141,9 @@ class CaseFile:
         cannot observe another's state, and reordering the file changes nothing.
         """
         namespace = self.setup_namespace()
+        if case.stated is not None:
+            run_stated(namespace, case)
+            return
         reason = skip_reason(namespace, case) or unbuildable_reason(namespace, case)
         if reason is not None:
             raise CaseSkipped(reason)
@@ -171,6 +184,59 @@ def run_never(namespace: dict[str, Any], case: Case) -> None:
         f'{type(value).__name__} {value!r}'
     )
     raise AssertionError(msg)
+
+
+def run_stated(namespace: dict[str, Any], case: Case) -> None:
+    """Run the expression of an `expect(...)` case once, and check it against every stated type."""
+    assert case.stated is not None
+    reason = skip_reason(namespace, case)
+    if reason is not None:
+        raise CaseSkipped(reason)
+    # One check per distinct type, speaking for every checker it is stated for.
+    names: dict[tuple[str, bool], list[str]] = {}
+    for name, claim in case.stated.items():
+        if not claim.rejected:
+            names.setdefault((claim.text, claim.quoted), []).append(name)
+    built: list[tuple[str, str, Any]] = []
+    unbuildable = []
+    for (text, quoted), stated_for in names.items():
+        try:
+            built.append((text, ', '.join(stated_for), eval(text, namespace)))
+        except Exception:
+            if not quoted:
+                raise
+            unbuildable.append(text)
+    if unbuildable and not built:
+        msg = (
+            f'none of the expected types ({", ".join(unbuildable)}) can be built at runtime, '
+            f'so only a checker can check this case'
+        )
+        raise CaseSkipped(msg)
+
+    never = [
+        (text, who) for text, who, expected in built if expected is Never or expected is NoReturn
+    ]
+    try:
+        value = eval(case.expression_code, namespace)  # type: ignore[arg-type]
+    except Exception:
+        if built and len(never) == len(built):
+            return
+        raise
+    for text, who in never:
+        msg = (
+            f'{case.expression} was expected never to return (stated for {who}: {text}), '
+            f'but it returned {type(value).__name__} {value!r}'
+        )
+        raise AssertionError(msg)
+    from ._assertions import assert_types
+
+    for text, who, expected in built:
+        try:
+            # The runtime check, which a checker takes for `typing.assert_type`.
+            assert_types(value, expected)  # type: ignore[valid-type, assert-type]
+        except AssertionError as error:
+            msg = f'The value does not have the type stated for {who}: {text}\n\n{error}'
+            raise AssertionError(msg) from None
 
 
 def skip_reason(namespace: dict[str, Any], case: Case) -> str | None:
@@ -231,10 +297,14 @@ def _expected_for(source: str, cases: Sequence[Case], checker: str | None) -> st
         starts.append(starts[-1] + len(line))
     edits = []
     for case in cases:
-        if case.views is None:
+        if case.span is None or case.stated is None:
             continue
-        first, start, last, end = case.views.span
-        text = case.views.by_checker.get(checker or '', case.views.shared)
+        first, start, last, end = case.span
+        claim = case.claim_for(checker or '')
+        # A checker with no type of its own still has to read one where the call stood.
+        sources = [claim.source if claim is not None else None]
+        sources += [other.source for other in case.stated.values()]
+        text = next((source for source in sources if source is not None), 'object')
         # Padded with the newlines the call spanned, so every later line keeps its number.
         edits.append(
             (starts[first - 1] + start, starts[last - 1] + end, text + '\n' * (last - first))
@@ -242,12 +312,6 @@ def _expected_for(source: str, cases: Sequence[Case], checker: str | None) -> st
     for begin, stop, text in sorted(edits, reverse=True):
         raw = raw[:begin] + text.encode('utf-8') + raw[stop:]
     return raw.decode('utf-8')
-
-
-def _type_text(node: ast.expr, path: Path, lineno: int) -> tuple[str, str]:
-    """Return a type as a test id shows it, and as a checker is given it."""
-    text, quoted = _expected_type(node, path, lineno)
-    return text, repr(text) if quoted else text
 
 
 def _rejection(node: ast.expr, path: Path, lineno: int) -> tuple[bool, str | None]:
@@ -269,49 +333,50 @@ def _rejection(node: ast.expr, path: Path, lineno: int) -> tuple[bool, str | Non
 
 def _expectations(
     node: ast.expr, path: Path, lineno: int
-) -> tuple[ast.expr, dict[str, str], dict[str, str | None], ExpectedViews] | None:
-    """Read an `expect(shared, checker=...)` call, or return `None` if `node` is not one."""
+) -> tuple[dict[str, Claim], tuple[int, int, int, int]] | None:
+    """Read an `expect(checker=..., others=...)` call, or return `None` if `node` is not one."""
     if not (
         isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == EXPECT
     ):
         return None
     where = f'{path.name}:{lineno}'
-    names = [keyword.arg for keyword in node.keywords]
-    if len(node.args) != 1 or isinstance(node.args[0], ast.Starred) or None in names or not names:
+    names = [keyword.arg for keyword in node.keywords if keyword.arg is not None]
+    if node.args or len(names) != len(node.keywords) or not set(names) - {OTHERS}:
         msg = (
-            f'{where}: `{EXPECT}` takes the shared type, then at least one checker by name, '
-            f"for example `{EXPECT}(int, ty='Literal[1]')`."
+            f'{where}: `{EXPECT}` takes each checker by name, and `{OTHERS}` for the rest, '
+            f"for example `{EXPECT}(mypy=int, ty='Literal[1]')`."
         )
         raise CaseError(msg)
-    unknown = sorted(name for name in names if name is not None and name not in CHECKERS)
+    unknown = sorted(name for name in names if name not in {*CHECKERS, OTHERS})
     if unknown:
         known = ', '.join(sorted(CHECKERS))
         msg = f'{where}: `{EXPECT}` names unknown checker(s) {", ".join(unknown)}. Known: {known}.'
         raise CaseError(msg)
 
-    shared = node.args[0]
-    shared_text, shared_source = _type_text(shared, path, lineno)
-    inferred: dict[str, str] = {}
-    rejected: dict[str, str | None] = {}
-    by_checker: dict[str, str] = {}
+    stated: dict[str, Claim] = {}
     for keyword in node.keywords:
         assert keyword.arg is not None
         is_rejection, code = _rejection(keyword.value, path, lineno)
         if is_rejection:
-            rejected[keyword.arg] = code
+            text = 'rejected' + ('' if code is None else f' ({code})')
+            stated[keyword.arg] = Claim(text=text, rejected=True, code=code)
             continue
-        text, source = _type_text(keyword.value, path, lineno)
-        if text == shared_text:
-            msg = (
-                f'{where}: `{EXPECT}` gives {keyword.arg} the shared type {text!r}. '
-                f'Name a checker only where it differs.'
-            )
-            raise CaseError(msg)
-        inferred[keyword.arg] = text
-        by_checker[keyword.arg] = source
+        text, quoted = _expected_type(keyword.value, path, lineno)
+        stated[keyword.arg] = Claim(
+            text=text, source=repr(text) if quoted else text, quoted=quoted
+        )
+
+    named = [claim.text for name, claim in stated.items() if name != OTHERS]
+    same_as_others = OTHERS in stated and stated[OTHERS].text in named
+    all_alike = OTHERS not in stated and len(named) > 1 and len(set(named)) == 1
+    if same_as_others or all_alike:
+        msg = (
+            f'{where}: `{EXPECT}` states the same for checkers it tells apart. Name a checker '
+            f'only where it differs, and write the type alone where none does.'
+        )
+        raise CaseError(msg)
     span = (node.lineno, node.col_offset, node.end_lineno or node.lineno, node.end_col_offset or 0)
-    views = ExpectedViews(span=span, shared=shared_source, by_checker=by_checker)
-    return shared, inferred, rejected, views
+    return stated, span
 
 
 def _case_call(node: ast.AST) -> ast.Call | None:
@@ -413,19 +478,16 @@ def _parse_case_file(path: Path) -> CaseFile:
         if len(call.args) != 2:
             msg = f'{path.name}:{node.lineno}: `{ASSERTION}` takes an expression and a type.'
             raise CaseError(msg)
-        inferred: dict[str, str] = {}
-        rejected: dict[str, str | None] = {}
-        views = None
-        statement: ast.stmt = node
-        expected_node = call.args[1]
-        expectations = _expectations(expected_node, path, node.lineno)
-        if expectations is not None:
-            # The value is checked once, against the shared type, whoever checks the case.
-            expected_node, inferred, rejected, views = expectations
-            shared_call = ast.Call(func=call.func, args=[call.args[0], expected_node], keywords=[])
-            statement = ast.copy_location(ast.Expr(ast.copy_location(shared_call, call)), node)
-        expected, quoted = _expected_type(expected_node, path, node.lineno)
-        module = ast.Module(body=[statement], type_ignores=[])
+        stated = None
+        span = None
+        expectations = _expectations(call.args[1], path, node.lineno)
+        if expectations is None:
+            expected, quoted = _expected_type(call.args[1], path, node.lineno)
+        else:
+            stated, span = expectations
+            expected = ', '.join(f'{name}: {claim.text}' for name, claim in stated.items())
+            quoted = False
+        module = ast.Module(body=[node], type_ignores=[])
         cases.append(
             Case(
                 path=path,
@@ -446,9 +508,8 @@ def _parse_case_file(path: Path) -> CaseFile:
                     str(path),
                     'eval',
                 ),
-                inferred=inferred,
-                rejected=rejected,
-                views=views,
+                stated=stated,
+                span=span,
             )
         )
 

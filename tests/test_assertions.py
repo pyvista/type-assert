@@ -519,10 +519,12 @@ def test_a_long_repr_is_shortened_in_the_failure():
     assert len(line) < 200
 
 
-def test_an_expectation_is_checked_against_its_shared_type():
+def test_an_expectation_is_checked_against_every_type_it_states():
+    from typing import Literal
+
     from type_assert import expect
     from type_assert import rejects
 
-    assert_types(1, expect(int, ty='Literal[1]', mypy=rejects('misc')))
+    assert_types(1, expect(mypy=int, ty='Literal[1]', pyright=rejects('x'), others=int))
     with pytest.raises(AssertionError, match='not assignable'):
-        assert_types(1, expect(str, ty='Literal[1]'))
+        assert_types(1, expect(mypy=int, ty=Literal[2]))

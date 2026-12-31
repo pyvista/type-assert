@@ -366,18 +366,25 @@ class StaticItem(_CaseItem):
     def runtest(self) -> None:
         """Assert the checker reports nothing on this case's lines, or rejects it as claimed."""
         name = self.checker_name
-        errors = self.errors_on(name, self.case.lines)
-        if name not in self.case.rejected:
+        case = self.case
+        errors = self.errors_on(name, case.lines)
+        claim = case.claim_for(name)
+        if case.stated is not None and claim is None:
+            msg = (
+                f'This case does not say what {name} infers. Name it in `expect(...)`, '
+                f'or give `others=` for every checker the case does not name.'
+            )
+            pytest.fail(msg, pytrace=False)
+        if claim is None or not claim.rejected:
             if errors:
                 pytest.fail(_report(self.case_file, name, errors), pytrace=False)
             return
-        code = self.case.rejected[name]
         if not errors:
             msg = (
                 f'{name} was expected to reject this case, but it reported no error. '
-                f'If {name} now infers the shared type, remove `{name}=rejects(...)`.'
+                f'State the type {name} infers in place of `rejects(...)`.'
             )
             pytest.fail(msg, pytrace=False)
-        if code is not None and all(error.code != code for error in errors):
-            msg = f'{name} was expected to report [{code}] on this case, but did not.\n'
+        if claim.code is not None and all(error.code != claim.code for error in errors):
+            msg = f'{name} was expected to report [{claim.code}] on this case, but did not.\n'
             pytest.fail(msg + _report(self.case_file, name, errors), pytrace=False)
